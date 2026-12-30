@@ -1,0 +1,31 @@
+{
+  "ready": true,
+  "cloud_mode": true,
+  "has_blender": false,
+  "verified_mode": true,
+  "recommended_engine": "cycles",
+  "checks": [
+    {
+      "name": "Web 3D Studio (Browser)",
+      "state": "ok",
+      "found": true,
+      "verified": true,
+      "text": "พร้อมใช้งานบนเบราว์เซอร์ทันที (Three.js + WebGL2 + WebAudio + MediaRecorder .webm)"
+    },
+    {
+      "name": "Showcase & Script Workbench",
+      "state": "ok",
+      "found": true,
+      "verified": true,
+      "text": "เปิดดูคลิป 8 สไตล์และจัดการ truth.md / cut.py / scene.py ได้บนเบราว์เซอร์"
+    },
+    {
+      "name": "Local Blender 5.0+",
+      "state": "note",
+      "found": false,
+      "verified": null,
+      "text": "ไม่ได้รันบนเครื่องท้องถิ่น (ใช้โหมด Web 3D บนเบราว์เซอร์แทนได้ทันที)",
+      "fix": "git clone https://github.com/somrakacer45511-ai/blender-motion-studio.git && ./blender-motion-studio/start.sh"
+    }
+  ]
+}

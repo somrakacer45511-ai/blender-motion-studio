@@ -1,4 +1,4 @@
-import * as THREE from '/static/vendor/three.module.min.js';
+import * as THREE from './vendor/three.module.min.js';
 
 let renderer = null;
 let scene = null;

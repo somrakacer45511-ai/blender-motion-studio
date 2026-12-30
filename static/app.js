@@ -1,3 +1,5 @@
+const IS_STATIC_HOST = location.hostname.endsWith("github.io") || location.protocol === "file:";
+
 const state = {
   films: [],
   filmsSignature: "",
@@ -8,10 +10,143 @@ const state = {
   jobPollTimer: null,
   showcaseLoaded: false,
   web3dLoaded: false,
-  cloudMode: false,
+  cloudMode: IS_STATIC_HOST,
+  staticCloud: IS_STATIC_HOST,
   initialRouted: false,
   serverWasDown: false,
 };
+
+function _readLocalFilms() {
+  try {
+    return JSON.parse(localStorage.getItem("bms_local_films") || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function _writeLocalFilms(map) {
+  try {
+    localStorage.setItem("bms_local_films", JSON.stringify(map));
+  } catch {}
+}
+
+async function staticFallbackApi(url, opts = {}) {
+  const method = (opts.method || "GET").toUpperCase();
+  const cleanUrl = url.split("?")[0];
+  const fetchStaticJson = async (rel) => {
+    const r = await fetch(rel);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.json();
+  };
+
+  if (cleanUrl === "/api/health") return fetchStaticJson("api-static/health.json");
+  if (cleanUrl.startsWith("/api/doctor")) return fetchStaticJson("api-static/doctor.json");
+  if (cleanUrl === "/api/memory") return fetchStaticJson("api-static/memory.json");
+  if (cleanUrl === "/api/showcase") return fetchStaticJson("api-static/showcase.json");
+
+  if (cleanUrl === "/api/films" && method === "GET") {
+    const base = await fetchStaticJson("api-static/films.json");
+    const localMap = _readLocalFilms();
+    const extra = Object.values(localMap).map((f) => ({
+      name: f.name,
+      path: `localStorage/${f.name}`,
+      mtime: f.mtime || Math.floor(Date.now() / 1000),
+      cut: f.cut_json || null,
+      stills_count: 0,
+      has_sound: false,
+      outputs: [],
+    }));
+    const merged = [...extra, ...(base.films || []).filter((b) => !localMap[b.name])];
+    return { films: merged, films_root: "Browser Workspace (Cloud)" };
+  }
+
+  if (cleanUrl === "/api/films" && method === "POST") {
+    const body = JSON.parse(opts.body || "{}");
+    const name = (body.name || "").trim();
+    if (!/^[\w.-]+$/.test(name)) throw new Error("ตั้งชื่อเป็นภาษาอังกฤษ ตัวเลข - หรือ _ เท่านั้น");
+    const localMap = _readLocalFilms();
+    if (localMap[name]) throw new Error(`มีโปรเจกต์ '${name}' อยู่แล้ว`);
+    localMap[name] = {
+      name,
+      path: `localStorage/${name}`,
+      mtime: Math.floor(Date.now() / 1000),
+      truth_md: `# ${name}\n\n- **One-sentence idea:** ${body.idea || "Brand story in 3D"}\n- **Target shape:** ${body.size || "1920x1080"}, ~${body.duration_note || "30s"}\n- **Language:** ${body.language || "Thai"}\n`,
+      brand_md: "# Brand Palette & Fonts\n\n- Primary: #0c0d14\n- Accent: #f59e0b\n",
+      notes_md: `# Production Notes: ${name}\n\n- **Prompt:** ${body.idea || ""}\n`,
+      cut_py: `fps(24)\nsize('${body.size || "1920x1080"}')\nshot('open', seconds=5.0)\n`,
+      score_py: "# Sound script\n",
+      target_res: body.size || "1920x1080",
+      cut_json: { fps: 24, size: body.size || "1920x1080", frames: 120, shots: [{ name: "open", start: 1, end: 120, seconds: 5.0 }] },
+      timing_json: null,
+      scenes: [{ name: "open.py", path: "scenes/open.py", content: "# Blender 5.0+ scene module\nimport bpy\n" }],
+      stills: [],
+      outputs: [],
+      sound_url: null,
+      sound_info: null,
+    };
+    _writeLocalFilms(localMap);
+    return { ok: true, name };
+  }
+
+  const mFilm = cleanUrl.match(/^\/api\/films\/([^/]+)$/);
+  if (mFilm && method === "GET") {
+    const name = decodeURIComponent(mFilm[1]);
+    const localMap = _readLocalFilms();
+    if (localMap[name]) return localMap[name];
+    return fetchStaticJson(`api-static/film-${encodeURIComponent(name)}.json`);
+  }
+
+  const mPrompt = cleanUrl.match(/^\/api\/films\/([^/]+)\/prompt$/);
+  if (mPrompt) {
+    const name = decodeURIComponent(mPrompt[1]);
+    const film = await staticFallbackApi(`/api/films/${encodeURIComponent(name)}`);
+    const prompt = `ใช้สกิล blender-motion-graphics เพื่อสร้างภาพยนตร์ 3D สำหรับโปรเจกต์ "${name}"\n\n${film.truth_md || ""}\n${film.notes_md || ""}`.trim();
+    return { prompt };
+  }
+
+  const mFile = cleanUrl.match(/^\/api\/films\/([^/]+)\/file$/);
+  if (mFile && method === "POST") {
+    const name = decodeURIComponent(mFile[1]);
+    const body = JSON.parse(opts.body || "{}");
+    const localMap = _readLocalFilms();
+    let film = localMap[name];
+    if (!film) {
+      film = await staticFallbackApi(`/api/films/${encodeURIComponent(name)}`);
+    }
+    if (body.path === "truth.md") film.truth_md = body.content;
+    else if (body.path === "brand.md") film.brand_md = body.content;
+    else if (body.path === "notes.md") film.notes_md = body.content;
+    else if (body.path === "cut.py") film.cut_py = body.content;
+    else if (body.path === "sound/score.py") film.score_py = body.content;
+    else if (body.path?.startsWith("scenes/")) {
+      const sc = (film.scenes || []).find((s) => s.path === body.path);
+      if (sc) sc.content = body.content;
+    }
+    film.mtime = Math.floor(Date.now() / 1000);
+    localMap[name] = film;
+    _writeLocalFilms(localMap);
+    return { ok: true };
+  }
+
+  const mScene = cleanUrl.match(/^\/api\/films\/([^/]+)\/scenes$/);
+  if (mScene && method === "POST") {
+    const name = decodeURIComponent(mScene[1]);
+    const body = JSON.parse(opts.body || "{}");
+    const shot = (body.shot || "shot").replace(/[^\w-]/g, "");
+    const localMap = _readLocalFilms();
+    const film = localMap[name] || (await staticFallbackApi(`/api/films/${encodeURIComponent(name)}`));
+    const p = `scenes/${shot}.py`;
+    film.scenes = film.scenes || [];
+    if (!film.scenes.some((s) => s.path === p)) {
+      film.scenes.push({ name: `${shot}.py`, path: p, content: `# Scene: ${shot}\nimport bpy\n` });
+    }
+    localMap[name] = film;
+    _writeLocalFilms(localMap);
+    return { ok: true, path: p };
+  }
+
+  throw new Error("โหมด Cloud Web 3D: ใช้เมนู '⚡ สร้างคลิป 3D ทันที' เพื่อเรนเดอร์และดาวน์โหลดวิดีโอบนเบราว์เซอร์ (Blender Cycles/EEVEE ต้องรันบนเครื่องของคุณ)");
+}
 
 async function ensureWeb3D() {
   if (state.web3dLoaded) return;
@@ -20,7 +155,7 @@ async function ensureWeb3D() {
     state.web3dLoaded = true;
     return;
   }
-  const mod = await import("/static/web3d.js");
+  const mod = await import("static/web3d.js");
   const initFn = mod.initWeb3DStudio || window.initWeb3DStudio;
   if (typeof initFn === "function") {
     initFn();
@@ -40,10 +175,21 @@ function toast(msg) {
 }
 
 async function api(url, opts = {}) {
+  if (state.staticCloud) {
+    return staticFallbackApi(url, opts);
+  }
   const res = await fetch(url, {
     headers: { "Content-Type": "application/json" },
     ...opts,
   });
+  if (res.status === 404 || res.status === 405) {
+    const ct = res.headers.get("content-type") || "";
+    if (!ct.includes("application/json")) {
+      state.staticCloud = true;
+      state.cloudMode = true;
+      return staticFallbackApi(url, opts);
+    }
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
   return data;
@@ -168,7 +314,7 @@ async function loadFilms(selectName = null, silent = false) {
 
   if (selectName && films.some((f) => f.name === selectName)) {
     await openFilm(selectName);
-  } else if (!state.currentFilm && !silent) {
+  } else if (!state.currentFilm && !silent && !state.cloudMode) {
     await openFilm(films[0].name);
   }
 }

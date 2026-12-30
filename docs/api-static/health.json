@@ -1,0 +1,12 @@
+{
+  "status": "ok",
+  "pid": 0,
+  "uptime_s": 0.0,
+  "active_jobs": 0,
+  "has_blender": false,
+  "blender_found": false,
+  "ffmpeg_found": false,
+  "cloud_mode": true,
+  "static_cloud": true,
+  "films_dir": "Browser Workspace (Cloud)"
+}
