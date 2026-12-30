@@ -29,8 +29,8 @@ RUN curl -fL --retry 3 -o /tmp/blender.tar.xz https://download.blender.org/relea
 
 WORKDIR /app
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt requirements-local.txt ./
+RUN pip install --no-cache-dir -r requirements-local.txt
 
 COPY server.py .
 COPY static/ ./static/

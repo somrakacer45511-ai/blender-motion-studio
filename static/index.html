@@ -30,6 +30,7 @@
 
       <div class="nav-section-label">เครื่องมือและคลังตัวอย่าง</div>
       <nav class="nav-links">
+        <button class="nav-btn" data-view="web3d">⚡ สร้างคลิป 3D ทันที (Web 3D)</button>
         <button class="nav-btn" data-view="showcase">✨ ตัวอย่าง 8 สไตล์ (Showcase)</button>
         <button class="nav-btn" data-view="memory">🧠 ประวัติไอเดีย (Memory)</button>
         <button class="nav-btn" data-view="doctor">🩺 ตรวจความพร้อม (Doctor)</button>
@@ -286,6 +287,67 @@
         </div>
       </section>
 
+      <!-- Web 3D Studio (Browser-Native Instant Render & Export) -->
+      <section id="view-web3d" class="view hidden">
+        <div class="view-head">
+          <h2>⚡ สร้างคลิป 3D ทันทีบนเบราว์เซอร์ (Web 3D Studio)</h2>
+          <p>เรนเดอร์ฉาก 3 มิติพร้อมแสงเงา ฟิสิกส์ และดนตรีประกอบแบบเรียลไทม์ + บันทึกเป็นไฟล์วิดีโอได้ทันทีโดยไม่ต้องติดตั้งโปรแกรมเพิ่ม</p>
+        </div>
+        <div class="grid-scene">
+          <div class="panel">
+            <div class="panel-head">
+              <h3>พรีวิว 3D แบบเรียลไทม์</h3>
+              <button id="w3d-toggle" class="btn btn-sm btn-ghost">⏸ พัก</button>
+            </div>
+            <canvas id="w3d-canvas" style="width:100%;aspect-ratio:16/9;background:#000;border-radius:8px;display:block"></canvas>
+            <div id="w3d-status" class="status-box hidden mt-8"></div>
+            <div id="w3d-download-wrap"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <h3>ตั้งค่าฉากและสไตล์ 3D</h3>
+            </div>
+            <label>เทมเพลต 3 มิติ</label>
+            <select id="w3d-preset" class="select">
+              <option value="nocturne">Nocturne Glass &amp; Neon (ขวดแก้ว &amp; แสงนีออน)</option>
+              <option value="drop">Product Drop &amp; Shadows (ลูกบอลตกกระทบแสงหน้าต่าง)</option>
+              <option value="kinetic">Kinetic 3D Monolith (วงแหวนโลหะหมุน)</option>
+              <option value="chrome">Precision Watch Gears (ฟันเฟืองประกอบเข้าที่)</option>
+            </select>
+            <label class="mt-12">ข้อความ 3D ในฉาก</label>
+            <input id="w3d-title" class="input" value="NOCTURNE PARFUM" />
+            <div class="form-grid mt-12">
+              <div>
+                <label>สัดส่วน / ความละเอียด</label>
+                <select id="w3d-res" class="select">
+                  <option value="1280x720" selected>1280x720 (HD เร็ว)</option>
+                  <option value="1920x1080">1920x1080 (Full HD)</option>
+                  <option value="1080x1920">1080x1920 (แนวตั้ง Reels)</option>
+                </select>
+              </div>
+              <div>
+                <label>ความยาวคลิป (วินาที)</label>
+                <select id="w3d-dur" class="select">
+                  <option value="5">5 วินาที (โลโก้/ลูป)</option>
+                  <option value="8" selected>8 วินาที</option>
+                  <option value="12">12 วินาที</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-grid mt-12">
+              <div><label>สีพื้นหลัง</label><input id="w3d-bg" type="color" class="input" value="#060810" style="height:38px;padding:4px" /></div>
+              <div><label>สีวัตถุหลัก</label><input id="w3d-primary" type="color" class="input" value="#1e293b" style="height:38px;padding:4px" /></div>
+              <div><label>สีไฟไฮไลต์</label><input id="w3d-accent" type="color" class="input" value="#38bdf8" style="height:38px;padding:4px" /></div>
+              <div><label>สีพื้นเวที</label><input id="w3d-floor" type="color" class="input" value="#0b0f19" style="height:38px;padding:4px" /></div>
+            </div>
+            <div class="btn-row mt-12">
+              <button id="w3d-apply" class="btn btn-ghost" style="flex:1">🔄 อัปเดตฉาก 3D</button>
+              <button id="w3d-export" class="btn btn-primary" style="flex:1.4">🎬 บันทึก &amp; ดาวน์โหลดวิดีโอ</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- Showcase View -->
       <section id="view-showcase" class="view hidden">
         <div class="view-head">
@@ -373,6 +435,7 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
+  <script type="module" src="/static/web3d.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

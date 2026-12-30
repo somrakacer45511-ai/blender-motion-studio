@@ -7,8 +7,26 @@ const state = {
   activeJobId: null,
   jobPollTimer: null,
   showcaseLoaded: false,
+  web3dLoaded: false,
+  cloudMode: false,
+  initialRouted: false,
   serverWasDown: false,
 };
+
+async function ensureWeb3D() {
+  if (state.web3dLoaded) return;
+  if (typeof window.initWeb3DStudio === "function") {
+    window.initWeb3DStudio();
+    state.web3dLoaded = true;
+    return;
+  }
+  const mod = await import("/static/web3d.js");
+  const initFn = mod.initWeb3DStudio || window.initWeb3DStudio;
+  if (typeof initFn === "function") {
+    initFn();
+    state.web3dLoaded = true;
+  }
+}
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
@@ -49,7 +67,9 @@ async function checkHeartbeat() {
       toast("เซิร์ฟเวอร์กลับมาทำงานแล้ว");
       loadFilms(state.currentFilm);
     }
-    hb.textContent = `เซิร์ฟเวอร์ปกติ (PID ${h.pid} · งานที่รัน ${h.active_jobs})`;
+    hb.textContent = h.cloud_mode
+      ? `Cloud Studio ปกติ · Web 3D พร้อมใช้งาน`
+      : `เซิร์ฟเวอร์ปกติ (PID ${h.pid} · งานที่รัน ${h.active_jobs})`;
     hb.style.color = "#86efac";
   } catch (e) {
     state.serverWasDown = true;
@@ -66,7 +86,10 @@ async function loadDoctor(verify = false) {
   }
   try {
     const data = await api(`/api/doctor${verify ? "?verify=1" : ""}`);
-    pill.textContent = data.ready
+    state.cloudMode = Boolean(data.cloud_mode || data.has_blender === false);
+    pill.textContent = state.cloudMode
+      ? "☁ Cloud Web 3D พร้อมใช้งาน"
+      : data.ready
       ? data.verified_mode
         ? "✓ ทดสอบเรนเดอร์ & FFprobe ผ่านจริง"
         : "✓ พบ Blender 5.0 · FFmpeg · Chrome"
@@ -465,6 +488,7 @@ function wireEvents() {
     b.addEventListener("click", async () => {
       const view = b.dataset.view;
       showView(`view-${view}`);
+      if (view === "web3d") await ensureWeb3D();
       if (view === "showcase") await loadShowcase();
       if (view === "memory") await loadMemory();
       if (view === "doctor") await loadDoctor(false);
@@ -653,6 +677,13 @@ function wireEvents() {
   await checkHeartbeat();
   await loadDoctor(false);
   await loadFilms();
+  if (!state.initialRouted) {
+    state.initialRouted = true;
+    if (state.cloudMode) {
+      showView("view-web3d");
+      await ensureWeb3D();
+    }
+  }
   setInterval(checkHeartbeat, 8000);
   setInterval(() => loadFilms(null, true), 5000);
 })();

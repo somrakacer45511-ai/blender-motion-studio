@@ -21,7 +21,7 @@ source .venv/bin/activate
 
 echo "[2/3] Checking Python dependencies..."
 python -m pip install -q --upgrade pip
-python -m pip install -q -r requirements.txt
+python -m pip install -q -r requirements-local.txt
 
 echo "[3/3] Checking Blender 5.0+ and FFmpeg..."
 python skill/scripts/doctor.py || true

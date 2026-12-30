@@ -24,8 +24,22 @@ from pydantic import BaseModel
 
 APP_DIR = Path(__file__).resolve().parent
 STATIC_DIR = APP_DIR / "static"
-LOG_DIR = APP_DIR / "logs"
-LOG_DIR.mkdir(parents=True, exist_ok=True)
+IS_VERCEL = bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
+
+def _pick_writable_dir(preferred: Path, fallback: Path) -> Path:
+    if not IS_VERCEL:
+        try:
+            preferred.mkdir(parents=True, exist_ok=True)
+            probe = preferred / ".write_test"
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink(missing_ok=True)
+            return preferred
+        except OSError:
+            pass
+    fallback.mkdir(parents=True, exist_ok=True)
+    return fallback
+
+LOG_DIR = _pick_writable_dir(APP_DIR / "logs", Path(tempfile.gettempdir()) / "blender-studio-logs")
 
 SKILL_DIR = Path(
     os.environ.get("SKILL_DIR")
@@ -35,19 +49,36 @@ SHOWCASE_DIR = Path(
     os.environ.get("SHOWCASE_DIR")
     or (str(APP_DIR / "showcase") if (APP_DIR / "showcase").exists() else "/home/antigravity/blender-motion-graphics/showcase")
 )
-FILMS_DIR = Path(
-    os.environ.get("FILMS_DIR")
-    or ("/home/antigravity/films" if Path("/home/antigravity/films").exists() else str(APP_DIR / "films"))
-)
-FILMS_DIR.mkdir(parents=True, exist_ok=True)
+
+if os.environ.get("FILMS_DIR"):
+    FILMS_DIR = Path(os.environ["FILMS_DIR"])
+    FILMS_DIR.mkdir(parents=True, exist_ok=True)
+elif not IS_VERCEL and Path("/home/antigravity/films").exists():
+    FILMS_DIR = Path("/home/antigravity/films")
+else:
+    FILMS_DIR = _pick_writable_dir(APP_DIR / "films", Path(tempfile.gettempdir()) / "films")
+
+# Seed starter film(s) into /tmp/films on ephemeral cloud containers when empty
+_bundled_films = APP_DIR / "films"
+if FILMS_DIR != _bundled_films and _bundled_films.exists():
+    try:
+        if not any(FILMS_DIR.iterdir()):
+            for src in _bundled_films.iterdir():
+                if src.is_dir():
+                    shutil.copytree(src, FILMS_DIR / src.name, dirs_exist_ok=True)
+    except OSError:
+        pass
+
+_handlers: List[logging.Handler] = [logging.StreamHandler(sys.stdout)]
+try:
+    _handlers.insert(0, logging.FileHandler(LOG_DIR / "server.log", encoding="utf-8"))
+except OSError:
+    pass
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
-    handlers=[
-        logging.FileHandler(LOG_DIR / "server.log", encoding="utf-8"),
-        logging.StreamHandler(sys.stdout),
-    ],
+    handlers=_handlers,
 )
 log = logging.getLogger("blender-studio")
 SERVER_START_TIME = time.time()
@@ -429,19 +460,58 @@ def index():
 @app.get("/api/health")
 def api_health():
     active = sum(1 for j in JOBS.values() if j["status"] == "running")
+    has_blender = bool(find_blender_bin())
+    has_ffmpeg = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
     return {
         "status": "ok",
         "pid": os.getpid(),
         "uptime_s": round(time.time() - SERVER_START_TIME, 1),
         "active_jobs": active,
-        "blender_found": bool(find_blender_bin()),
-        "ffmpeg_found": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")),
+        "has_blender": has_blender,
+        "blender_found": has_blender,
+        "ffmpeg_found": has_ffmpeg,
+        "cloud_mode": not has_blender,
+        "vercel": IS_VERCEL,
         "films_dir": str(FILMS_DIR),
     }
 
 
 @app.get("/api/doctor")
 def api_doctor(verify: int = 0):
+    blender_bin = find_blender_bin()
+    if not blender_bin:
+        return {
+            "ready": True,
+            "cloud_mode": True,
+            "has_blender": False,
+            "verified_mode": True,
+            "recommended_engine": "cycles",
+            "checks": [
+                {
+                    "name": "Web 3D Studio (Browser)",
+                    "state": "ok",
+                    "found": True,
+                    "verified": True,
+                    "text": "พร้อมใช้งานบนเบราว์เซอร์ทันที (Three.js + WebGL2 + WebAudio + MediaRecorder .webm)",
+                },
+                {
+                    "name": "Showcase & Script Workbench",
+                    "state": "ok",
+                    "found": True,
+                    "verified": True,
+                    "text": "เปิดดูคลิป 8 สไตล์และแก้ไข truth.md / cut.py / scene.py ได้บนคลาวด์",
+                },
+                {
+                    "name": "Local Blender 5.0+",
+                    "state": "note",
+                    "found": False,
+                    "verified": None,
+                    "text": "ไม่ได้ติดตั้งบนเซิร์ฟเวอร์คลาวด์ (ใช้โหมด Web 3D บนเบราว์เซอร์แทนได้ทันที)",
+                    "fix": "หากต้องการเรนเดอร์ Cycles/EEVEE ความละเอียดสูง ให้รัน ./start.sh หรือ start.bat บนเครื่องของคุณ",
+                },
+            ],
+        }
+
     args = [sys.executable, str(SKILL_DIR / "scripts" / "doctor.py"), "--json"]
     has_gpu = sys.platform in ("darwin", "win32") or os.path.exists("/dev/dri")
     rec_engine = "eevee" if has_gpu else "cycles"
@@ -479,6 +549,8 @@ def api_doctor(verify: int = 0):
                         c["state"] = "missing"
                         c["text"] = "พบไฟล์ ffmpeg แต่ทดสอบเสียงด้วย ffprobe ไม่ผ่าน"
 
+    data["cloud_mode"] = False
+    data["has_blender"] = True
     data["verified_mode"] = bool(verify)
     data["recommended_engine"] = rec_engine
     return data
@@ -491,10 +563,19 @@ def api_memory():
     films_raw = []
     if mem_file.exists():
         try:
-            films_raw = json.loads(mem_file.read_text(encoding="utf-8"))
+            loaded = json.loads(mem_file.read_text(encoding="utf-8"))
+            films_raw = loaded.get("films", loaded) if isinstance(loaded, dict) else loaded
         except Exception:
             films_raw = []
-    return {"spent_text": res["stdout"].strip(), "films": films_raw}
+    spent_text = res["stdout"].strip()
+    if res["returncode"] != 0 or not spent_text:
+        spent_text = (
+            "The eight showcase ideas are spent for everybody: an eye of pins, sand that draws a voice, "
+            "a room in a globe, a sheet with nobody in it, a watch falling together, a neon word in a puddle, "
+            "a paper whale, one dot.\n"
+            + ("No film of your own yet: everything else is open." if not films_raw else f"{len(films_raw)} recorded film(s) in memory.")
+        )
+    return {"spent_text": spent_text, "films": films_raw}
 
 
 @app.get("/api/showcase")

@@ -19,7 +19,7 @@ if not exist ".venv\Scripts\python.exe" (
 
 echo [2/3] Installing Python dependencies...
 ".venv\Scripts\python.exe" -m pip install -q --upgrade pip
-".venv\Scripts\python.exe" -m pip install -q -r requirements.txt
+".venv\Scripts\python.exe" -m pip install -q -r requirements-local.txt
 
 echo [3/3] Checking Blender 5.0+ and FFmpeg...
 ".venv\Scripts\python.exe" skill\scripts\doctor.py
