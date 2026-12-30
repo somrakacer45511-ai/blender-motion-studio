@@ -2,6 +2,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")"
+mkdir -p logs
 
 echo "=== Blender Motion Studio Launcher ==="
 
@@ -37,7 +38,21 @@ URL="http://127.0.0.1:${PORT}"
   fi
 ) &
 
+STOP_REQUESTED=0
+trap 'STOP_REQUESTED=1; echo "[launcher] Stopping server..."; exit 0' INT TERM
+
 echo ""
-echo "Starting Blender Motion Studio at ${URL}"
-echo "Press Ctrl+C to stop."
-exec python -m uvicorn server:app --host 127.0.0.1 --port "$PORT"
+echo "Starting Blender Motion Studio at ${URL} (auto-restart watchdog enabled)"
+echo "Logs: logs/server.log | Press Ctrl+C to stop."
+
+while [ "$STOP_REQUESTED" -eq 0 ]; do
+  set +e
+  python -m uvicorn server:app --host 127.0.0.1 --port "$PORT"
+  RC=$?
+  set -e
+  if [ "$STOP_REQUESTED" -eq 1 ] || [ "$RC" -eq 0 ] || [ "$RC" -eq 130 ]; then
+    break
+  fi
+  echo "$(date -Iseconds) [WATCHDOG] server exited with code $RC; restarting in 2s..." | tee -a logs/server.log
+  sleep 2
+done

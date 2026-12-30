@@ -22,7 +22,10 @@
 
       <button id="btn-new-film" class="btn btn-primary btn-full">+ สร้างโปรเจกต์ใหม่</button>
 
-      <div class="nav-section-label">โปรเจกต์ของฉัน</div>
+      <div class="nav-section-row">
+        <span class="nav-section-label">โปรเจกต์ของฉัน</span>
+        <button id="btn-refresh-films" class="mini-icon-btn" title="รีเฟรชรายการโปรเจกต์">🔄 รีเฟรช</button>
+      </div>
       <div id="film-list" class="film-list"></div>
 
       <div class="nav-section-label">เครื่องมือและคลังตัวอย่าง</div>
@@ -33,7 +36,8 @@
       </nav>
 
       <div class="sidebar-footer">
-        <div id="active-jobs-mini" class="jobs-mini"></div>
+        <div id="server-heartbeat" class="jobs-mini">เซิร์ฟเวอร์: กำลังเชื่อมต่อ...</div>
+        <div id="active-jobs-mini" class="jobs-mini mt-8"></div>
       </div>
     </aside>
 
@@ -41,7 +45,7 @@
       <!-- Empty / Welcome View -->
       <section id="view-welcome" class="view hidden">
         <div class="hero-card">
-          <div class="hero-tag">Blender Motion Graphics Skill v2.0 + Antigravity</div>
+          <div class="hero-tag">Blender Motion Graphics Skill v2.1 + Antigravity</div>
           <h1>จากประโยคเดียว สู่คลิป 3D Motion Graphics ครบวงจร</h1>
           <p>สร้างโปรเจกต์ใหม่ แก้ไขฉาก 3D ด้วยโค้ด Python คำนวณจังหวะดนตรี เรนเดอร์ภาพนิ่ง ตรวจงาน และดูวิดีโอตัวอย่างทั้งหมดได้จากหน้าเว็บนี้</p>
           <div class="hero-actions">
@@ -59,12 +63,16 @@
             <h1 id="film-title"></h1>
           </div>
           <div class="film-meta-badges">
-            <span id="badge-res" class="pill">1920x1080</span>
+            <span id="badge-res" class="pill" title="ความละเอียดเป้าหมายจาก cut.json">เป้าหมาย: 1920x1080</span>
+            <span id="badge-actual-res" class="pill hidden" title="ความละเอียดจริงของไฟล์วิดีโอล่าสุดจาก FFprobe">ไฟล์จริง: -</span>
             <span id="badge-dur" class="pill">0.0s</span>
             <span id="badge-shots" class="pill">0 shots</span>
+            <button id="btn-verify-film" class="btn btn-ghost">🩺 ทดสอบความพร้อม</button>
             <button id="btn-copy-prompt" class="btn btn-accent">🤖 คัดลอก Prompt ส่งให้ Antigravity</button>
           </div>
         </header>
+
+        <div id="film-verify-panel" class="panel mb-16 hidden"></div>
 
         <div class="tabs">
           <button class="tab active" data-tab="brief">📋 1. โจทย์ &amp; บันทึก</button>
@@ -173,7 +181,7 @@
                   <label>Engine</label>
                   <select id="still-engine" class="select">
                     <option value="cycles" selected>Cycles CPU (~3s/ภาพ)</option>
-                    <option value="eevee">EEVEE (ช้าบน VM ไม่มี GPU)</option>
+                    <option value="eevee">EEVEE</option>
                   </select>
                 </div>
                 <div>
@@ -182,7 +190,7 @@
                 </div>
               </div>
               <button id="btn-render-still" class="btn btn-primary btn-full mt-12">📸 บันทึกฉาก &amp; เรนเดอร์ภาพนิ่ง</button>
-              <div id="still-status" class="status-line mt-8"></div>
+              <div id="still-status" class="status-box hidden mt-8"></div>
               <h4 class="sub-heading mt-16">แกลเลอรีภาพนิ่ง (Stills)</h4>
               <div id="stills-grid" class="stills-grid"></div>
             </div>
@@ -204,9 +212,10 @@
             </div>
             <div class="panel">
               <div class="panel-head">
-                <h3>ตัวเล่นเสียง &amp; ค่าความดัง (-14 LUFS)</h3>
+                <h3>ตัวเล่นเสียง &amp; ผลตรวจ FFprobe</h3>
               </div>
               <div id="audio-player-wrap" class="audio-box"></div>
+              <div id="audio-probe-info" class="status-line mt-8"></div>
               <pre id="sound-output" class="log-pre mt-12"></pre>
             </div>
           </div>
@@ -225,6 +234,13 @@
                 </select>
                 <label>SPP:</label>
                 <input id="render-spp" class="input input-xs" value="8" />
+                <label>ความละเอียด (Full/Glance):</label>
+                <select id="render-res" class="select select-sm">
+                  <option value="" selected>ตามโปรเจกต์ (cut.json)</option>
+                  <option value="1920x1080">1920x1080 (Full HD)</option>
+                  <option value="1280x720">1280x720 (HD)</option>
+                  <option value="1080x1920">1080x1920 (แนวตั้ง)</option>
+                </select>
                 <label>Target ตรวจ/รวม:</label>
                 <select id="render-target" class="select select-sm">
                   <option value="glance">glance</option>
@@ -252,7 +268,7 @@
           <div class="grid-2">
             <div class="panel">
               <div class="panel-head">
-                <h3>วิดีโอและ Contact Sheet ที่เรนเดอร์แล้ว</h3>
+                <h3>วิดีโอและ Contact Sheet ที่เรนเดอร์แล้ว (ข้อมูลจริงจาก FFprobe)</h3>
               </div>
               <div id="outputs-list" class="outputs-list"></div>
             </div>
@@ -292,9 +308,15 @@
 
       <!-- Doctor View -->
       <section id="view-doctor" class="view hidden">
-        <div class="view-head">
-          <h2>🩺 ตรวจความพร้อมของระบบ (System Doctor)</h2>
-          <button id="btn-rerun-doctor" class="btn btn-primary btn-sm">ตรวจใหม่</button>
+        <div class="view-head" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+          <div>
+            <h2>🩺 ตรวจความพร้อมของระบบ (System Doctor)</h2>
+            <p>แยกสถานะระหว่าง “พบไฟล์” กับ “ทดสอบเรนเดอร์และ FFprobe สำเร็จจริง”</p>
+          </div>
+          <div class="btn-row">
+            <button id="btn-rerun-doctor" class="btn btn-ghost btn-sm">ตรวจไฟล์ (เร็ว)</button>
+            <button id="btn-deep-doctor" class="btn btn-primary btn-sm">🧪 ทดสอบเรนเดอร์ + FFprobe จริง</button>
+          </div>
         </div>
         <div id="doctor-table" class="panel"></div>
       </section>
@@ -310,9 +332,9 @@
       </div>
       <div class="modal-body">
         <label>ชื่อโฟลเดอร์โปรเจกต์ (ภาษาอังกฤษ/ตัวเลข/ขีดกลาง)</label>
-        <input id="new-name" class="input" placeholder="เช่น my-product-launch" />
+        <input id="new-name" class="input" placeholder="เช่น nocturne-parfum" />
         <label class="mt-12">โจทย์หรือไอเดียใน 1 ประโยค</label>
-        <textarea id="new-idea" class="code-ed short" placeholder="เช่น เปิดตัวนาฬิกาไทเทเนียมที่ตกกระทบหินแล้วชิ้นส่วนประกอบเข้าที่ตรงจังหวะ"></textarea>
+        <textarea id="new-idea" class="code-ed short" placeholder="เช่น ขวดน้ำหอมแก้วดำวางบนหินเปียก สะท้อนแสงนีออนยามค่ำ"></textarea>
         <div class="form-grid mt-12">
           <div>
             <label>สัดส่วนภาพ</label>

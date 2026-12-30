@@ -74,7 +74,7 @@ def draw(size, name, first, last, step, tag=''):
     if size == 'draft' or own.get('engine') == 'browser': return hand(size, name, first, last, step, tag)
     d = f'frames/{size}/{name}'; os.makedirs(d, exist_ok=True); os.makedirs(f'frames/{size}/log', exist_ok=True); log = f'frames/{size}/log/{name}{tag}.log'
     env = dict(os.environ, KIT=os.path.join(HERE, '..', 'blender'), SKILL=os.path.join(HERE, '..'), ENGINE=str(own.get('engine', os.environ.get('ENGINE', 'eevee'))), RES=shape(size), POOL=str(own.get('pool', 512)), OUT=d); rays = RAYS.get(own.get('rays'), {}); env.update({k: os.environ.get(k, v) for k, v in rays.items()}); env['SPP'] = os.environ.get('SPP', '3') if size == 'glance' else str(own.get('spp', os.environ.get('SPP', rays.get('SPP', '8'))))
-    cmd = [find_blender(), '-b', '--factory-startup', '--python', f'scenes/{name}.py', '--', 'frames', str(first), str(last), str(step)]
+    cmd = [find_blender(), '-b', '--factory-startup', '--python-exit-code', '1', '--python', f'scenes/{name}.py', '--', 'frames', str(first), str(last), str(step)]
     with open(log, 'w') as f:
         p = subprocess.Popen(cmd if os.name == 'nt' else ['nice', '-n', '5'] + cmd, stdout=f, stderr=subprocess.STDOUT, env=env)
         with lock: running.add(p)
@@ -87,7 +87,7 @@ def hand(size, name, first, last, step, tag=''):
     d = f'frames/{size}/{name}'; os.makedirs(f'frames/{size}/log', exist_ok=True); log = f'frames/{size}/log/{name}{tag}.log'; left = [f for f in range(first, last + 1, step) if f not in have(size, name)]; out = []
     if not left: return ''
     with tempfile.TemporaryDirectory(prefix='hand-') as t:
-        p = subprocess.Popen([find_blender(), '-b', '--factory-startup', '--python', f'scenes/{name}.py', '--', 'frames', str(left[0]), str(left[-1]), str(step)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', env=dict(os.environ, KIT=os.path.join(HERE, '..', 'blender'), SKILL=os.path.join(HERE, '..'), RES=shape(size), HANDOVER=t))
+        p = subprocess.Popen([find_blender(), '-b', '--factory-startup', '--python-exit-code', '1', '--python', f'scenes/{name}.py', '--', 'frames', str(left[0]), str(left[-1]), str(step)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', env=dict(os.environ, KIT=os.path.join(HERE, '..', 'blender'), SKILL=os.path.join(HERE, '..'), RES=shape(size), HANDOVER=t))
         with lock: running.add(p)
         out.append(p.communicate()[0])
         with lock: running.discard(p)

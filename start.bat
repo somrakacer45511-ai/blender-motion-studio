@@ -1,6 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
+if not exist "logs" mkdir logs
 
 echo === Blender Motion Studio Launcher ===
 
@@ -25,6 +26,13 @@ echo [3/3] Checking Blender 5.0+ and FFmpeg...
 
 if "%PORT%"=="" set PORT=8765
 echo.
-echo Starting Blender Motion Studio at http://127.0.0.1:%PORT%
+echo Starting Blender Motion Studio at http://127.0.0.1:%PORT% ^(auto-restart watchdog^)
 start "" "http://127.0.0.1:%PORT%"
+
+:loop
 ".venv\Scripts\python.exe" -m uvicorn server:app --host 127.0.0.1 --port %PORT%
+if errorlevel 1 (
+  echo [%date% %time%] [WATCHDOG] server stopped unexpectedly; restarting in 2s... >> logs\server.log
+  timeout /t 2 /nobreak >nul
+  goto loop
+)

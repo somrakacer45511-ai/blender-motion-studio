@@ -2,25 +2,31 @@
 """Web studio backend for the blender-motion-graphics Antigravity skill."""
 import asyncio
 import json
+import logging
 import os
 import re
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 APP_DIR = Path(__file__).resolve().parent
 STATIC_DIR = APP_DIR / "static"
+LOG_DIR = APP_DIR / "logs"
+LOG_DIR.mkdir(parents=True, exist_ok=True)
+
 SKILL_DIR = Path(
     os.environ.get("SKILL_DIR")
     or (str(APP_DIR / "skill") if (APP_DIR / "skill").exists() else "/home/antigravity/.agents/skills/blender-motion-graphics")
@@ -35,7 +41,26 @@ FILMS_DIR = Path(
 )
 FILMS_DIR.mkdir(parents=True, exist_ok=True)
 
-app = FastAPI(title="Blender Motion Studio", version="2.0.0")
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    handlers=[
+        logging.FileHandler(LOG_DIR / "server.log", encoding="utf-8"),
+        logging.StreamHandler(sys.stdout),
+    ],
+)
+log = logging.getLogger("blender-studio")
+SERVER_START_TIME = time.time()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    log.info("Blender Motion Studio starting (pid=%s, films_dir=%s, skill_dir=%s)", os.getpid(), FILMS_DIR, SKILL_DIR)
+    yield
+    log.info("Blender Motion Studio shutting down (pid=%s)", os.getpid())
+
+
+app = FastAPI(title="Blender Motion Studio", version="2.1.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -47,6 +72,7 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 JOBS: Dict[str, Dict] = {}
 JOB_PROCS: Dict[str, asyncio.subprocess.Process] = {}
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+ERROR_LINE_RE = re.compile(r"(Traceback \(most recent call last\)|RuntimeError:|SyntaxError:|NameError:|ImportError:|ModuleNotFoundError:|Error:\s+.+)")
 
 SHOWCASE_META = [
     {
@@ -108,6 +134,12 @@ SHOWCASE_META = [
 ]
 
 
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    log.exception("Unhandled error on %s %s", request.method, request.url.path)
+    return JSONResponse(status_code=500, content={"detail": f"Internal server error: {exc}"})
+
+
 def clean_log(raw: str) -> str:
     s = ANSI_RE.sub("", raw)
     lines = []
@@ -118,7 +150,6 @@ def clean_log(raw: str) -> str:
                 lines.append(parts[-1])
         else:
             lines.append(line)
-    # Collapse consecutive progress bar lines so only latest bar shows cleanly
     out = []
     for ln in lines:
         if ln.lstrip().startswith("[") and "%" in ln and out and out[-1].lstrip().startswith("[") and "%" in out[-1]:
@@ -126,6 +157,17 @@ def clean_log(raw: str) -> str:
         else:
             out.append(ln)
     return "\n".join(out)[-8000:]
+
+
+def extract_error_summary(text: str) -> str:
+    lines = [l for l in text.splitlines() if l.strip()]
+    for i, l in enumerate(lines):
+        if "Traceback (most recent call last)" in l:
+            return "\n".join(lines[i : i + 12])[-1200:]
+    err_lines = [l for l in lines if ERROR_LINE_RE.search(l)]
+    if err_lines:
+        return "\n".join(err_lines[-6:])[-1200:]
+    return "\n".join(lines[-8:])[-1200:]
 
 
 def safe_film_dir(name: str) -> Path:
@@ -146,6 +188,71 @@ def safe_subpath(base: Path, rel: str) -> Path:
     return target
 
 
+def find_blender_bin() -> Optional[str]:
+    import glob as _glob
+    tries = [
+        os.environ.get("BLENDER"),
+        shutil.which("blender"),
+        "/usr/local/bin/blender",
+        "/Applications/Blender.app/Contents/MacOS/Blender",
+        os.path.expanduser("~/Applications/Blender.app/Contents/MacOS/Blender"),
+        "/snap/bin/blender",
+        "/usr/bin/blender",
+        "/var/lib/flatpak/exports/bin/org.blender.Blender",
+    ]
+    tries += sorted(_glob.glob("C:/Program Files/Blender Foundation/Blender */blender.exe"), reverse=True)
+    return next((t for t in tries if t and os.path.exists(t)), None)
+
+
+def probe_media(path: Path) -> Optional[Dict]:
+    if not path.is_file() or not shutil.which("ffprobe"):
+        return None
+    try:
+        r = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration,size,bit_rate",
+                "-show_entries",
+                "stream=codec_type,codec_name,width,height,r_frame_rate,avg_frame_rate,sample_rate,channels",
+                "-of",
+                "json",
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if r.returncode != 0:
+            return {"valid": False, "error": r.stderr.strip() or "ffprobe failed"}
+        info = json.loads(r.stdout or "{}")
+        streams = info.get("streams", [])
+        fmt = info.get("format", {})
+        v = next((s for s in streams if s.get("codec_type") == "video"), None)
+        a = next((s for s in streams if s.get("codec_type") == "audio"), None)
+        fps = None
+        if v and v.get("r_frame_rate") and "/" in str(v["r_frame_rate"]):
+            num, den = map(int, v["r_frame_rate"].split("/"))
+            fps = round(num / den, 3) if den else None
+        return {
+            "valid": bool(v or a),
+            "duration_s": round(float(fmt["duration"]), 2) if fmt.get("duration") else None,
+            "size_bytes": int(fmt["size"]) if fmt.get("size") else path.stat().st_size,
+            "width": v.get("width") if v else None,
+            "height": v.get("height") if v else None,
+            "actual_res": f"{v['width']}x{v['height']}" if v and v.get("width") and v.get("height") else None,
+            "fps": fps,
+            "video_codec": v.get("codec_name") if v else None,
+            "audio_codec": a.get("codec_name") if a else None,
+            "sample_rate": int(a["sample_rate"]) if a and a.get("sample_rate") else None,
+            "channels": a.get("channels") if a else None,
+        }
+    except Exception as e:
+        return {"valid": False, "error": str(e)}
+
+
 def run_sync(cmd: List[str], cwd: Optional[Path] = None, env_extra: Optional[Dict[str, str]] = None, timeout: int = 120):
     env = os.environ.copy()
     env["SKILL"] = str(SKILL_DIR)
@@ -153,28 +260,87 @@ def run_sync(cmd: List[str], cwd: Optional[Path] = None, env_extra: Optional[Dic
     if env_extra:
         env.update(env_extra)
     t0 = time.time()
-    r = subprocess.run(
-        cmd,
-        cwd=str(cwd) if cwd else None,
+    try:
+        r = subprocess.run(
+            cmd,
+            cwd=str(cwd) if cwd else None,
+            env=env,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=timeout,
+        )
+        return {
+            "returncode": r.returncode,
+            "stdout": r.stdout,
+            "stderr": r.stderr,
+            "duration_s": round(time.time() - t0, 2),
+        }
+    except subprocess.TimeoutExpired as e:
+        return {
+            "returncode": -1,
+            "stdout": (e.stdout or "") if isinstance(e.stdout, str) else "",
+            "stderr": f"Command timed out after {timeout}s",
+            "duration_s": round(time.time() - t0, 2),
+        }
+    except OSError as e:
+        return {
+            "returncode": -1,
+            "stdout": "",
+            "stderr": str(e),
+            "duration_s": round(time.time() - t0, 2),
+        }
+
+
+async def run_async_isolated(
+    cmd: List[str],
+    cwd: Path,
+    env_extra: Optional[Dict[str, str]] = None,
+    timeout: int = 180,
+):
+    env = os.environ.copy()
+    env["SKILL"] = str(SKILL_DIR)
+    env["KIT"] = str(SKILL_DIR / "blender")
+    env["PYTHONUNBUFFERED"] = "1"
+    if env_extra:
+        env.update(env_extra)
+    t0 = time.time()
+    kwargs = {"start_new_session": True} if os.name != "nt" else {}
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        cwd=str(cwd),
         env=env,
-        capture_output=True,
-        text=True,
-        errors="replace",
-        timeout=timeout,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+        **kwargs,
     )
-    return {
-        "returncode": r.returncode,
-        "stdout": r.stdout,
-        "stderr": r.stderr,
-        "duration_s": round(time.time() - t0, 2),
-    }
+    try:
+        out_bytes, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        out_text = (out_bytes or b"").decode("utf-8", errors="replace")
+        return {
+            "returncode": proc.returncode,
+            "output": out_text,
+            "duration_s": round(time.time() - t0, 2),
+        }
+    except asyncio.TimeoutError:
+        try:
+            if os.name != "nt":
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:
+                proc.kill()
+        except ProcessLookupError:
+            pass
+        await proc.wait()
+        return {
+            "returncode": -1,
+            "output": f"Timed out after {timeout}s",
+            "duration_s": round(time.time() - t0, 2),
+        }
 
 
 def launch_job(label: str, cmd: List[str], cwd: Path, env_extra: Optional[Dict[str, str]] = None) -> str:
     job_id = uuid.uuid4().hex[:10]
-    log_dir = APP_DIR / "logs"
-    log_dir.mkdir(exist_ok=True)
-    log_path = log_dir / f"{job_id}.log"
+    log_path = LOG_DIR / f"{job_id}.log"
     env = os.environ.copy()
     env["SKILL"] = str(SKILL_DIR)
     env["KIT"] = str(SKILL_DIR / "blender")
@@ -195,8 +361,10 @@ def launch_job(label: str, cmd: List[str], cwd: Path, env_extra: Optional[Dict[s
         "finished_at": None,
         "log_path": str(log_path),
     }
+    log.info("Launching job %s: %s (cwd=%s)", job_id, label, cwd)
 
     async def _runner():
+        kwargs = {"start_new_session": True} if os.name != "nt" else {}
         with open(log_path, "w", encoding="utf-8") as lf:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -204,6 +372,7 @@ def launch_job(label: str, cmd: List[str], cwd: Path, env_extra: Optional[Dict[s
                 env=env,
                 stdout=lf,
                 stderr=asyncio.subprocess.STDOUT,
+                **kwargs,
             )
             JOB_PROCS[job_id] = proc
             rc = await proc.wait()
@@ -212,6 +381,7 @@ def launch_job(label: str, cmd: List[str], cwd: Path, env_extra: Optional[Dict[s
             JOBS[job_id]["status"] = "done" if rc == 0 else "failed"
         JOBS[job_id]["returncode"] = rc
         JOBS[job_id]["finished_at"] = time.time()
+        log.info("Job %s finished: status=%s rc=%s", job_id, JOBS[job_id]["status"], rc)
 
     asyncio.create_task(_runner())
     return job_id
@@ -243,7 +413,7 @@ class StillReq(BaseModel):
 
 
 class RenderReq(BaseModel):
-    action: str  # draft | glance | small | full | join | check | sheet | flicker | master_check | build_small | build_full | export_mp4
+    action: str
     target: str = "small"
     engine: str = "cycles"
     spp: str = "8"
@@ -256,31 +426,61 @@ def index():
     return FileResponse(STATIC_DIR / "index.html")
 
 
-def find_blender_bin() -> Optional[str]:
-    import glob as _glob
-    tries = [
-        os.environ.get("BLENDER"),
-        shutil.which("blender"),
-        "/usr/local/bin/blender",
-        "/Applications/Blender.app/Contents/MacOS/Blender",
-        os.path.expanduser("~/Applications/Blender.app/Contents/MacOS/Blender"),
-        "/snap/bin/blender",
-        "/usr/bin/blender",
-        "/var/lib/flatpak/exports/bin/org.blender.Blender",
-    ]
-    tries += sorted(_glob.glob("C:/Program Files/Blender Foundation/Blender */blender.exe"), reverse=True)
-    return next((t for t in tries if t and os.path.exists(t)), None)
+@app.get("/api/health")
+def api_health():
+    active = sum(1 for j in JOBS.values() if j["status"] == "running")
+    return {
+        "status": "ok",
+        "pid": os.getpid(),
+        "uptime_s": round(time.time() - SERVER_START_TIME, 1),
+        "active_jobs": active,
+        "blender_found": bool(find_blender_bin()),
+        "ffmpeg_found": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")),
+        "films_dir": str(FILMS_DIR),
+    }
 
 
 @app.get("/api/doctor")
-def api_doctor():
-    res = run_sync([sys.executable, str(SKILL_DIR / "scripts" / "doctor.py"), "--json"], cwd=SKILL_DIR, timeout=30)
+def api_doctor(verify: int = 0):
+    args = [sys.executable, str(SKILL_DIR / "scripts" / "doctor.py"), "--json"]
+    has_gpu = sys.platform in ("darwin", "win32") or os.path.exists("/dev/dri")
+    rec_engine = "eevee" if has_gpu else "cycles"
+    if verify:
+        args.append("--draw")
+    res = run_sync(args, cwd=SKILL_DIR, env_extra={"ENGINE": rec_engine}, timeout=120 if verify else 30)
     try:
         data = json.loads(res["stdout"])
     except Exception:
-        data = {"ready": False, "error": res["stdout"] + res["stderr"]}
-    has_gpu = sys.platform in ("darwin", "win32") or os.path.exists("/dev/dri")
-    data["recommended_engine"] = "eevee" if has_gpu else "cycles"
+        data = {"ready": False, "checks": [], "error": res["stdout"] + res["stderr"]}
+
+    checks = data.get("checks", [])
+    for c in checks:
+        c["found"] = c.get("state") in ("ok", "note")
+        if c.get("name") == "A test picture":
+            c["verified"] = c.get("state") == "ok"
+        elif c.get("name") == "ffmpeg":
+            c["verified"] = None
+
+    if verify and shutil.which("ffmpeg") and shutil.which("ffprobe"):
+        with tempfile.TemporaryDirectory(prefix="ffprobe-check-") as td:
+            wav_p = Path(td) / "tone.wav"
+            gen = run_sync(
+                ["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.2", str(wav_p)],
+                timeout=15,
+            )
+            info = probe_media(wav_p) if gen["returncode"] == 0 else None
+            ff_ok = bool(info and info.get("valid") and info.get("sample_rate"))
+            for c in checks:
+                if c.get("name") == "ffmpeg":
+                    c["verified"] = ff_ok
+                    if ff_ok:
+                        c["text"] = f"{c['text']} (ffprobe ตรวจเสียงทดสอบสำเร็จ: {info['sample_rate']} Hz)"
+                    else:
+                        c["state"] = "missing"
+                        c["text"] = "พบไฟล์ ffmpeg แต่ทดสอบเสียงด้วย ffprobe ไม่ผ่าน"
+
+    data["verified_mode"] = bool(verify)
+    data["recommended_engine"] = rec_engine
     return data
 
 
@@ -349,11 +549,12 @@ def list_films():
         outputs = []
         if (entry / "out").exists():
             for size_dir in sorted((entry / "out").iterdir()):
-                if size_dir.is_dir() and (size_dir / "film.mov").exists():
+                if size_dir.is_dir() and ((size_dir / "film.mov").exists() or (size_dir / "film.mp4").exists()):
                     outputs.append(size_dir.name)
         films.append({
             "name": entry.name,
             "path": str(entry),
+            "mtime": int(entry.stat().st_mtime),
             "cut": cut_data,
             "stills_count": stills_count,
             "has_sound": (entry / "sound" / "film.wav").exists(),
@@ -424,6 +625,9 @@ def get_film(name: str):
                 return None
         return None
 
+    cut_data = json_opt("cut.json")
+    target_res = cut_data.get("size") if isinstance(cut_data, dict) else None
+
     scenes = []
     if (d / "scenes").exists():
         for sf in sorted((d / "scenes").glob("*.py")):
@@ -449,11 +653,19 @@ def get_film(name: str):
             mov = size_dir / "film.mov"
             mp4 = size_dir / "film.mp4"
             sheets = sorted(size_dir.glob("sheet-*.png")) + sorted(size_dir.glob("close-*.png"))
+            probe_target = mp4 if mp4.exists() else (mov if mov.exists() else None)
+            media_info = probe_media(probe_target) if probe_target else None
+            actual_res = media_info.get("actual_res") if media_info else None
+            res_mismatch = bool(actual_res and target_res and size_dir.name == "full" and actual_res != target_res)
             outputs.append({
                 "size": size_dir.name,
                 "video_url": f"/film-files/{name}/out/{size_dir.name}/film.mov?t={int(mov.stat().st_mtime)}" if mov.exists() else None,
                 "mp4_url": f"/film-files/{name}/out/{size_dir.name}/film.mp4?t={int(mp4.stat().st_mtime)}" if mp4.exists() else None,
-                "size_mb": round(mov.stat().st_size / 1e6, 2) if mov.exists() else None,
+                "size_mb": round(probe_target.stat().st_size / 1e6, 2) if probe_target else None,
+                "media_info": media_info,
+                "target_res": target_res,
+                "actual_res": actual_res,
+                "res_mismatch": res_mismatch,
                 "sheets": [
                     {"name": s.name, "url": f"/film-files/{name}/out/{size_dir.name}/{s.name}?t={int(s.stat().st_mtime)}"}
                     for s in sheets
@@ -461,6 +673,7 @@ def get_film(name: str):
             })
 
     wav = d / "sound" / "film.wav"
+    sound_info = probe_media(wav) if wav.exists() else None
     return {
         "name": name,
         "path": str(d),
@@ -471,12 +684,97 @@ def get_film(name: str):
         "score_py": read_opt("sound/score.py"),
         "render_json": read_opt("render.json"),
         "look_txt": read_opt("look.txt"),
-        "cut_json": json_opt("cut.json"),
+        "cut_json": cut_data,
         "timing_json": json_opt("timing.json"),
+        "target_res": target_res,
         "scenes": scenes,
         "stills": stills,
         "outputs": outputs,
         "sound_url": f"/film-files/{name}/sound/film.wav?t={int(wav.stat().st_mtime)}" if wav.exists() else None,
+        "sound_info": sound_info,
+    }
+
+
+@app.post("/api/films/{name}/verify")
+async def verify_film(name: str):
+    """Deep readiness check: distinguishes file presence vs actual Blender render & FFprobe audio check."""
+    d = safe_film_dir(name)
+    blender = find_blender_bin()
+    has_gpu = sys.platform in ("darwin", "win32") or os.path.exists("/dev/dri")
+    rec_engine = "eevee" if has_gpu else "cycles"
+
+    scene_files = sorted((d / "scenes").glob("*.py")) if (d / "scenes").exists() else []
+    scene_results = []
+    for sf in scene_files:
+        if sf.stem == "place":
+            scene_results.append({
+                "shot": sf.stem,
+                "path": f"scenes/{sf.name}",
+                "file_exists": True,
+                "verified": None,
+                "note": "ไฟล์ฉากหลัก (shared module)",
+            })
+            continue
+        if not blender:
+            scene_results.append({
+                "shot": sf.stem,
+                "path": f"scenes/{sf.name}",
+                "file_exists": True,
+                "verified": False,
+                "error": "ไม่พบโปรแกรม Blender 5.0+",
+            })
+            continue
+        with tempfile.TemporaryDirectory(prefix=f"verify-{sf.stem}-") as td:
+            cmd = [
+                blender,
+                "-b",
+                "--factory-startup",
+                "--python-exit-code",
+                "1",
+                "--python",
+                f"scenes/{sf.name}",
+                "--",
+                "stills",
+                "1",
+            ]
+            r = await run_async_isolated(
+                cmd,
+                cwd=d,
+                env_extra={
+                    "FILM": str(d),
+                    "OUT": td,
+                    "RES": "160x90",
+                    "SPP": "1",
+                    "ENGINE": rec_engine,
+                },
+                timeout=90,
+            )
+            expected_png = Path(td) / f"{sf.stem}-0001.png"
+            has_err = bool(ERROR_LINE_RE.search(r["output"]))
+            ok = r["returncode"] == 0 and not has_err and expected_png.is_file() and expected_png.stat().st_size > 0
+            scene_results.append({
+                "shot": sf.stem,
+                "path": f"scenes/{sf.name}",
+                "file_exists": True,
+                "verified": ok,
+                "duration_s": r["duration_s"],
+                "error": None if ok else extract_error_summary(r["output"] or "ไม่ได้ไฟล์ภาพทดสอบออกมา"),
+            })
+
+    wav = d / "sound" / "film.wav"
+    wav_info = probe_media(wav) if wav.exists() else None
+    sound_status = {
+        "file_exists": wav.is_file(),
+        "verified": bool(wav_info and wav_info.get("valid") and wav_info.get("audio_codec")),
+        "info": wav_info,
+    }
+
+    all_shots_ok = all(s["verified"] is not False for s in scene_results) and any(s["verified"] is True for s in scene_results)
+    return {
+        "film": name,
+        "ready": all_shots_ok and sound_status["verified"],
+        "scenes": scene_results,
+        "sound": sound_status,
     }
 
 
@@ -534,15 +832,18 @@ def run_sound(name: str):
     d = safe_film_dir(name)
     r = run_sync([sys.executable, "sound/score.py"], cwd=d, timeout=60)
     wav = d / "sound" / "film.wav"
+    info = probe_media(wav) if wav.exists() else None
+    ok = r["returncode"] == 0 and bool(info and info.get("valid"))
     return {
-        "ok": r["returncode"] == 0,
+        "ok": ok,
         "output": (r["stdout"] + r["stderr"]).strip(),
         "sound_url": f"/film-files/{name}/sound/film.wav?t={int(wav.stat().st_mtime)}" if wav.exists() else None,
+        "sound_info": info,
     }
 
 
 @app.post("/api/films/{name}/still")
-def render_still(name: str, req: StillReq):
+async def render_still(name: str, req: StillReq):
     d = safe_film_dir(name)
     scene_file = safe_subpath(d, f"scenes/{req.shot}.py")
     if not scene_file.exists():
@@ -550,20 +851,28 @@ def render_still(name: str, req: StillReq):
     blender = find_blender_bin()
     if not blender:
         raise HTTPException(status_code=500, detail="Blender 5.0+ binary not found")
-    frames_clean = ",".join(str(int(x.strip())) for x in req.frames.split(",") if x.strip().isdigit()) or "1"
+    frame_nums = [int(x.strip()) for x in req.frames.split(",") if x.strip().isdigit()] or [1]
+    frames_clean = ",".join(map(str, frame_nums))
     if not re.fullmatch(r"\d+x\d+", req.res):
         raise HTTPException(status_code=400, detail="Invalid resolution format")
+
+    stills_dir = d / "stills"
+    stills_dir.mkdir(parents=True, exist_ok=True)
+    t_before = time.time() - 0.5
+
     cmd = [
         blender,
         "-b",
         "--factory-startup",
+        "--python-exit-code",
+        "1",
         "--python",
         f"scenes/{req.shot}.py",
         "--",
         "stills",
         frames_clean,
     ]
-    res = run_sync(
+    res = await run_async_isolated(
         cmd,
         cwd=d,
         env_extra={
@@ -574,17 +883,37 @@ def render_still(name: str, req: StillReq):
         },
         timeout=180,
     )
+
+    missing_frames = []
+    for fnum in frame_nums:
+        fp = stills_dir / f"{req.shot}-{fnum:04d}.png"
+        if not fp.is_file() or fp.stat().st_size == 0 or fp.stat().st_mtime < t_before:
+            missing_frames.append(fnum)
+
+    has_error = bool(ERROR_LINE_RE.search(res["output"]))
+    ok = res["returncode"] == 0 and not has_error and not missing_frames
+    err_msg = None
+    if not ok:
+        reason = extract_error_summary(res["output"])
+        if missing_frames:
+            miss_str = f"ไม่พบไฟล์ภาพเฟรมที่ร้องขอ ({', '.join(map(str, missing_frames))})"
+            reason = f"{miss_str}\n{reason}" if reason else miss_str
+        err_msg = reason or "การเรนเดอร์ล้มเหลว"
+
     stills = []
-    if (d / "stills").exists():
-        for img in sorted((d / "stills").glob(f"{req.shot}-*.png"), key=lambda x: x.stat().st_mtime, reverse=True):
+    if stills_dir.exists():
+        for img in sorted(stills_dir.glob(f"{req.shot}-*.png"), key=lambda x: x.stat().st_mtime, reverse=True):
             stills.append({
                 "name": img.name,
                 "url": f"/film-files/{name}/stills/{img.name}?t={int(img.stat().st_mtime)}",
             })
     return {
-        "ok": res["returncode"] == 0,
+        "ok": ok,
+        "status": "done" if ok else "failed",
         "duration_s": res["duration_s"],
-        "output": (res["stdout"] + res["stderr"])[-2000:],
+        "error": err_msg,
+        "output": res["output"][-3000:],
+        "missing_frames": missing_frames,
         "stills": stills,
     }
 
@@ -594,7 +923,7 @@ async def start_render(name: str, req: RenderReq):
     d = safe_film_dir(name)
     render_script = str(SKILL_DIR / "scripts" / "render_film.py")
     env_extra = {"ENGINE": req.engine, "SPP": req.spp, "LIMIT": "3600"}
-    if req.res:
+    if req.res and re.fullmatch(r"\d+x\d+", req.res):
         env_extra["RES"] = req.res
 
     if req.action in ("draft", "glance", "small", "full"):
@@ -666,7 +995,13 @@ async def stop_job(job_id: str):
         raise HTTPException(status_code=404, detail="Job not found")
     proc = JOB_PROCS.get(job_id)
     if proc and proc.returncode is None:
-        proc.send_signal(signal.SIGINT)
+        try:
+            if os.name != "nt":
+                os.killpg(proc.pid, signal.SIGINT)
+            else:
+                proc.send_signal(signal.SIGINT)
+        except ProcessLookupError:
+            pass
         job["status"] = "stopped"
         job["finished_at"] = time.time()
     return {"stopped": job_id}

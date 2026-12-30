@@ -48,7 +48,7 @@ def side_by_side(blender, shots, known):
     full size fill it by themselves, and then two hold each other up and finish later."""
     two = sorted(shots, key=lambda s: -seconds(known[s[0]], known[s[0]]['samples'], 1) * s[1])[:2]; two = two if len(two) == 2 else two * 2; one = sum(seconds(known[k], known[k]['samples'], 1) for k, _ in two) / 2; got = []
     with tempfile.TemporaryDirectory() as d:
-        ps = [subprocess.Popen([blender, '-b', '--factory-startup', '--python', f'scenes/{k}.py', '--', 'frames', str(max(1, n // 2)), str(max(1, n // 2) + 2), '1'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors='replace', env=dict(os.environ, KIT=os.path.join(HERE, '..', 'blender'), ENGINE='eevee', SPP=str(known[k]['samples']), OUT=os.path.join(d, str(i)))) for i, (k, n) in enumerate(two)]
+        ps = [subprocess.Popen([blender, '-b', '--factory-startup', '--python-exit-code', '1', '--python', f'scenes/{k}.py', '--', 'frames', str(max(1, n // 2)), str(max(1, n // 2) + 2), '1'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors='replace', env=dict(os.environ, KIT=os.path.join(HERE, '..', 'blender'), ENGINE='eevee', SPP=str(known[k]['samples']), OUT=os.path.join(d, str(i)))) for i, (k, n) in enumerate(two)]
         for p in ps: t = [float(x) for x in re.findall(r'^SHOT .*: ([\d.]+) s', p.communicate()[0], re.M)][1:]; got.append(sum(t) / len(t) if t else 9e9)          # the first frame also prepares the materials
     return sum(got) / 2 / 2 / one if one else 1.0
 
@@ -61,7 +61,7 @@ def stamp(name):
 
 def measure(blender, name, frames, engine):
     at = sorted({max(1, round(frames * k)) for k in (0.15, 0.5, 0.88)}); env = dict(os.environ, KIT=os.path.join(HERE, '..', 'blender'), ENGINE=engine)
-    r = subprocess.run([blender, '-b', '--factory-startup', '--python', f'scenes/{name}.py', '--', 'fit', ','.join(map(str, at))], capture_output=True, text=True, env=env, errors='replace')
+    r = subprocess.run([blender, '-b', '--factory-startup', '--python-exit-code', '1', '--python', f'scenes/{name}.py', '--', 'fit', ','.join(map(str, at))], capture_output=True, text=True, env=env, errors='replace')
     line = next((l for l in r.stdout.splitlines() if l.startswith('FIT ')), None)
     if line: return json.loads(line[4:]), ''
     return None, '\n'.join([l for l in (r.stdout + r.stderr).splitlines() if 'rror' in l or 'nable' in l or 'nsupported' in l][-4:])

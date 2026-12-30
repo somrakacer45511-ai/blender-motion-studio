@@ -55,7 +55,7 @@ def main():
     if '--draw' in sys.argv and good:
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(d + '/scenes'); open(d + '/scenes/t.py', 'w').write("import os, sys; sys.path.insert(0, os.environ['KIT'])\nfrom bl_kit import *\nstart('t', 2); box('b', (.1, .1, .1), (0, 0, .05), mat('m', '#d08040', .3), .01); box('f', (2, 2, .01), (0, 0, 0), mat('f', '#888888', .6)); area((.4, -.3, .6), (0, 0, 0), .3, 12); sky(); camera((.3, -.5, .3), (0, 0, .05)); go('t')\n")
-            t = time.time(); r = run([b, '-b', '--factory-startup', '--python', 'scenes/t.py', '--', 'stills', '1'], cwd=d, env=dict(os.environ, KIT=os.path.join(HERE, '..', 'blender'), FILM=d, RES='640x360')); ok = os.path.exists(d + '/stills/t-0001.png')
+            t = time.time(); r = run([b, '-b', '--factory-startup', '--python-exit-code', '1', '--python', 'scenes/t.py', '--', 'stills', '1'], cwd=d, env=dict(os.environ, KIT=os.path.join(HERE, '..', 'blender'), FILM=d, RES='640x360', ENGINE=os.environ.get('ENGINE', 'eevee' if (OS in ('mac', 'windows') or os.path.exists('/dev/dri')) else 'cycles'))); ok = bool(r and r.returncode == 0 and os.path.exists(d + '/stills/t-0001.png') and os.path.getsize(d + '/stills/t-0001.png') > 0)
             add('A test picture', 'ok' if ok else 'missing', f'drawn in {time.time() - t:.0f} s, Blender\'s start included' if ok else 'could not be drawn', '' if ok else (r.stdout + r.stderr)[-400:] if r else 'Blender did not answer')
     bad = any(r['state'] == 'missing' for r in rows)
     if '--json' in sys.argv: print(json.dumps(dict(ready=not bad, system=OS, checks=rows), indent=1))
