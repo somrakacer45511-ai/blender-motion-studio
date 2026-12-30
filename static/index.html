@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Blender Motion Studio · Antigravity</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23f59e0b'/><text x='16' y='21' font-size='14' font-weight='bold' text-anchor='middle' fill='%230b0d13'>3D</text></svg>" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-badge">3D</div>
+        <div>
+          <div class="brand-title">Motion Studio</div>
+          <div class="brand-sub">Blender 5 · Antigravity</div>
+        </div>
+      </div>
+
+      <div id="health-pill" class="health-pill loading">กำลังตรวจระบบ...</div>
+
+      <button id="btn-new-film" class="btn btn-primary btn-full">+ สร้างโปรเจกต์ใหม่</button>
+
+      <div class="nav-section-label">โปรเจกต์ของฉัน</div>
+      <div id="film-list" class="film-list"></div>
+
+      <div class="nav-section-label">เครื่องมือและคลังตัวอย่าง</div>
+      <nav class="nav-links">
+        <button class="nav-btn" data-view="showcase">✨ ตัวอย่าง 8 สไตล์ (Showcase)</button>
+        <button class="nav-btn" data-view="memory">🧠 ประวัติไอเดีย (Memory)</button>
+        <button class="nav-btn" data-view="doctor">🩺 ตรวจความพร้อม (Doctor)</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div id="active-jobs-mini" class="jobs-mini"></div>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <!-- Empty / Welcome View -->
+      <section id="view-welcome" class="view hidden">
+        <div class="hero-card">
+          <div class="hero-tag">Blender Motion Graphics Skill v2.0 + Antigravity</div>
+          <h1>จากประโยคเดียว สู่คลิป 3D Motion Graphics ครบวงจร</h1>
+          <p>สร้างโปรเจกต์ใหม่ แก้ไขฉาก 3D ด้วยโค้ด Python คำนวณจังหวะดนตรี เรนเดอร์ภาพนิ่ง ตรวจงาน และดูวิดีโอตัวอย่างทั้งหมดได้จากหน้าเว็บนี้</p>
+          <div class="hero-actions">
+            <button id="hero-create" class="btn btn-primary">+ สร้างคลิปแรกของคุณ</button>
+            <button id="hero-showcase" class="btn btn-ghost">ดูตัวอย่าง 8 สไตล์</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Film Workbench View -->
+      <section id="view-film" class="view hidden">
+        <header class="film-header">
+          <div>
+            <div class="film-breadcrumb">โปรเจกต์ / <span id="film-path" class="mono"></span></div>
+            <h1 id="film-title"></h1>
+          </div>
+          <div class="film-meta-badges">
+            <span id="badge-res" class="pill">1920x1080</span>
+            <span id="badge-dur" class="pill">0.0s</span>
+            <span id="badge-shots" class="pill">0 shots</span>
+            <button id="btn-copy-prompt" class="btn btn-accent">🤖 คัดลอก Prompt ส่งให้ Antigravity</button>
+          </div>
+        </header>
+
+        <div class="tabs">
+          <button class="tab active" data-tab="brief">📋 1. โจทย์ &amp; บันทึก</button>
+          <button class="tab" data-tab="clock">⏱️ 2. จังหวะ &amp; ไทม์ไลน์</button>
+          <button class="tab" data-tab="scenes">🧊 3. ฉาก 3D &amp; ภาพนิ่ง</button>
+          <button class="tab" data-tab="sound">🎵 4. เสียง &amp; ดนตรี</button>
+          <button class="tab" data-tab="render">🎞️ 5. เรนเดอร์ &amp; วิดีโอ</button>
+        </div>
+
+        <!-- Tab 1: Brief & Truth -->
+        <div id="tab-brief" class="tab-panel active">
+          <div class="grid-2">
+            <div class="panel">
+              <div class="panel-head">
+                <h3>truth.md (ความจริงและจุดขายที่พิสูจน์ได้)</h3>
+                <button class="btn btn-sm btn-primary" data-save="truth.md">บันทึก</button>
+              </div>
+              <textarea id="ed-truth" class="code-ed tall"></textarea>
+            </div>
+            <div class="panel">
+              <div class="panel-head">
+                <h3>brand.md &amp; notes.md</h3>
+                <div class="btn-row">
+                  <button class="btn btn-sm btn-ghost" data-save="brand.md">บันทึก brand.md</button>
+                  <button class="btn btn-sm btn-primary" data-save="notes.md">บันทึก notes.md</button>
+                </div>
+              </div>
+              <label class="sub-label">brand.md</label>
+              <textarea id="ed-brand" class="code-ed med"></textarea>
+              <label class="sub-label">notes.md</label>
+              <textarea id="ed-notes" class="code-ed med"></textarea>
+            </div>
+          </div>
+          <div class="panel mt-16">
+            <div class="panel-head">
+              <h3>🤖 Prompt พร้อมใช้สำหรับให้ Antigravity AI ช่วยคิดไอเดียและเขียนฉาก 3D ต่อ</h3>
+              <button id="btn-refresh-prompt" class="btn btn-sm btn-ghost">รีเฟรช &amp; คัดลอก</button>
+            </div>
+            <pre id="ai-prompt-box" class="prompt-pre"></pre>
+          </div>
+        </div>
+
+        <!-- Tab 2: Clock & Timeline -->
+        <div id="tab-clock" class="tab-panel">
+          <div class="panel mb-16">
+            <div class="panel-head">
+              <h3>ไทม์ไลน์ของคลิป (Timeline)</h3>
+              <button id="btn-run-clock" class="btn btn-primary">▶ บันทึกและคำนวณจังหวะ (Run cut.py)</button>
+            </div>
+            <div id="timeline-bar" class="timeline-bar"></div>
+            <div id="timeline-shots" class="timeline-shots"></div>
+          </div>
+          <div class="grid-2">
+            <div class="panel">
+              <div class="panel-head">
+                <h3>cut.py</h3>
+                <button class="btn btn-sm btn-ghost" data-save="cut.py">บันทึกไฟล์อย่างเดียว</button>
+              </div>
+              <textarea id="ed-cut" class="code-ed tall mono"></textarea>
+            </div>
+            <div class="panel">
+              <div class="panel-head">
+                <h3>ผลตรวจจาก film_clock.py &amp; timing.json</h3>
+              </div>
+              <pre id="clock-output" class="log-pre"></pre>
+              <pre id="timing-json-view" class="log-pre mt-8"></pre>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 3: 3D Scenes & Stills -->
+        <div id="tab-scenes" class="tab-panel">
+          <div class="grid-scene">
+            <div class="panel">
+              <div class="panel-head">
+                <div class="scene-picker-row">
+                  <label>ไฟล์ฉาก:</label>
+                  <select id="scene-select" class="select"></select>
+                </div>
+                <div class="btn-row">
+                  <button id="btn-new-scene" class="btn btn-sm btn-ghost">+ ฉากใหม่</button>
+                  <button id="btn-save-scene" class="btn btn-sm btn-primary">บันทึกฉาก</button>
+                </div>
+              </div>
+              <textarea id="ed-scene" class="code-ed xtall mono"></textarea>
+            </div>
+            <div class="panel">
+              <div class="panel-head">
+                <h3>เรนเดอร์ภาพนิ่งตรวจสอบ (Look &amp; Fix)</h3>
+              </div>
+              <div class="form-grid">
+                <div>
+                  <label>เฟรม (คั่นด้วยลูกน้ำ)</label>
+                  <input id="still-frames" class="input" value="1,45,90" />
+                </div>
+                <div>
+                  <label>ขนาด</label>
+                  <select id="still-res" class="select">
+                    <option value="640x360" selected>640x360 (เร็ว)</option>
+                    <option value="360x640">360x640 (แนวตั้งเร็ว)</option>
+                    <option value="1280x720">1280x720 (HD)</option>
+                    <option value="1920x1080">1920x1080 (Full HD)</option>
+                  </select>
+                </div>
+                <div>
+                  <label>Engine</label>
+                  <select id="still-engine" class="select">
+                    <option value="cycles" selected>Cycles CPU (~3s/ภาพ)</option>
+                    <option value="eevee">EEVEE (ช้าบน VM ไม่มี GPU)</option>
+                  </select>
+                </div>
+                <div>
+                  <label>Samples (SPP)</label>
+                  <input id="still-spp" class="input" type="number" value="8" min="1" max="128" />
+                </div>
+              </div>
+              <button id="btn-render-still" class="btn btn-primary btn-full mt-12">📸 บันทึกฉาก &amp; เรนเดอร์ภาพนิ่ง</button>
+              <div id="still-status" class="status-line mt-8"></div>
+              <h4 class="sub-heading mt-16">แกลเลอรีภาพนิ่ง (Stills)</h4>
+              <div id="stills-grid" class="stills-grid"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 4: Sound & Score -->
+        <div id="tab-sound" class="tab-panel">
+          <div class="grid-2">
+            <div class="panel">
+              <div class="panel-head">
+                <h3>sound/score.py</h3>
+                <div class="btn-row">
+                  <button class="btn btn-sm btn-ghost" data-save="sound/score.py">บันทึก</button>
+                  <button id="btn-run-sound" class="btn btn-sm btn-primary">▶ สร้างไฟล์เสียง (score.py)</button>
+                </div>
+              </div>
+              <textarea id="ed-score" class="code-ed tall mono"></textarea>
+            </div>
+            <div class="panel">
+              <div class="panel-head">
+                <h3>ตัวเล่นเสียง &amp; ค่าความดัง (-14 LUFS)</h3>
+              </div>
+              <div id="audio-player-wrap" class="audio-box"></div>
+              <pre id="sound-output" class="log-pre mt-12"></pre>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 5: Render & Master -->
+        <div id="tab-render" class="tab-panel">
+          <div class="panel mb-16">
+            <div class="panel-head">
+              <h3>ขั้นตอนเรนเดอร์และประกอบวิดีโอ</h3>
+              <div class="inline-controls">
+                <label>Engine:</label>
+                <select id="render-engine" class="select select-sm">
+                  <option value="cycles" selected>Cycles</option>
+                  <option value="eevee">EEVEE</option>
+                </select>
+                <label>SPP:</label>
+                <input id="render-spp" class="input input-xs" value="8" />
+                <label>Target ตรวจ/รวม:</label>
+                <select id="render-target" class="select select-sm">
+                  <option value="glance">glance</option>
+                  <option value="small" selected>small</option>
+                  <option value="draft">draft</option>
+                  <option value="full">full</option>
+                </select>
+              </div>
+            </div>
+            <div class="render-actions">
+              <button class="btn btn-primary" data-render="build_small">🚀 สร้างวิดีโอ Small ครบชุด (Render + MP4)</button>
+              <button class="btn btn-accent" data-render="glance">⚡ Glance (ร่างเร็ว + เสียง)</button>
+              <button class="btn btn-ghost" data-render="draft">🌐 Draft (Browser)</button>
+              <button class="btn btn-ghost" data-render="small">🎬 Small (เฉพาะเฟรม)</button>
+              <button class="btn btn-ghost" data-render="build_full">🏆 สร้างวิดีโอ Full ครบชุด</button>
+              <button class="btn btn-ghost" data-render="join" data-use-target="1">รวมเป็น .mov</button>
+              <button class="btn btn-ghost" data-render="export_mp4" data-use-target="1">ส่งออก .mp4</button>
+              <button class="btn btn-ghost" data-render="sheet" data-use-target="1">Contact Sheet</button>
+              <button class="btn btn-ghost" data-render="check" data-use-target="1">ตรวจภาพเสีย</button>
+              <button class="btn btn-ghost" data-render="flicker" data-use-target="1">ตรวจ Flicker</button>
+              <button class="btn btn-ghost" data-render="master_check" data-use-target="1">Master Check</button>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="panel">
+              <div class="panel-head">
+                <h3>วิดีโอและ Contact Sheet ที่เรนเดอร์แล้ว</h3>
+              </div>
+              <div id="outputs-list" class="outputs-list"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-head">
+                <h3>บันทึกการทำงานเบื้องหลัง (Render Job Log)</h3>
+                <div class="btn-row">
+                  <span id="job-status-badge" class="pill">พร้อมทำงาน</span>
+                  <button id="btn-stop-job" class="btn btn-sm btn-ghost hidden">หยุดงาน</button>
+                </div>
+              </div>
+              <pre id="job-log-pre" class="log-pre tall-log">ยังไม่มีงานเรนเดอร์ที่กำลังรัน</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Showcase View -->
+      <section id="view-showcase" class="view hidden">
+        <div class="view-head">
+          <h2>✨ แกลเลอรีตัวอย่าง 8 สไตล์ (Showcase)</h2>
+          <p>กดเล่นวิดีโอและเปิดดูโค้ด `scene.py` ต้นแบบของแต่ละเทคนิคได้ทันที</p>
+        </div>
+        <div id="showcase-grid" class="showcase-grid"></div>
+      </section>
+
+      <!-- Memory View -->
+      <section id="view-memory" class="view hidden">
+        <div class="view-head">
+          <h2>🧠 ประวัติไอเดียที่ใช้แล้ว (Film Memory)</h2>
+          <p>ระบบป้องกันการทำคลิปซ้ำแนวเดิมจาก `film_memory.py`</p>
+        </div>
+        <div class="panel">
+          <pre id="memory-output" class="log-pre"></pre>
+        </div>
+      </section>
+
+      <!-- Doctor View -->
+      <section id="view-doctor" class="view hidden">
+        <div class="view-head">
+          <h2>🩺 ตรวจความพร้อมของระบบ (System Doctor)</h2>
+          <button id="btn-rerun-doctor" class="btn btn-primary btn-sm">ตรวจใหม่</button>
+        </div>
+        <div id="doctor-table" class="panel"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Create Film Modal -->
+  <div id="modal-new" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>สร้างโปรเจกต์ภาพยนตร์ใหม่</h3>
+        <button id="modal-new-close" class="icon-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <label>ชื่อโฟลเดอร์โปรเจกต์ (ภาษาอังกฤษ/ตัวเลข/ขีดกลาง)</label>
+        <input id="new-name" class="input" placeholder="เช่น my-product-launch" />
+        <label class="mt-12">โจทย์หรือไอเดียใน 1 ประโยค</label>
+        <textarea id="new-idea" class="code-ed short" placeholder="เช่น เปิดตัวนาฬิกาไทเทเนียมที่ตกกระทบหินแล้วชิ้นส่วนประกอบเข้าที่ตรงจังหวะ"></textarea>
+        <div class="form-grid mt-12">
+          <div>
+            <label>สัดส่วนภาพ</label>
+            <select id="new-size" class="select">
+              <option value="1920x1080">1920x1080 (แนวนอน / YouTube)</option>
+              <option value="1080x1920">1080x1920 (แนวตั้ง / Reels / TikTok)</option>
+            </select>
+          </div>
+          <div>
+            <label>ความยาวเป้าหมาย</label>
+            <select id="new-dur" class="select">
+              <option value="30s">30 วินาที (สินค้า)</option>
+              <option value="8s">5–8 วินาที (โลโก้ / ลูป)</option>
+              <option value="60s">60 วินาที (Explainer)</option>
+            </select>
+          </div>
+        </div>
+        <div id="new-error" class="error-text mt-8"></div>
+      </div>
+      <div class="modal-foot">
+        <button id="modal-new-cancel" class="btn btn-ghost">ยกเลิก</button>
+        <button id="modal-new-submit" class="btn btn-primary">สร้างโปรเจกต์</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Code / Image Lightbox Modal -->
+  <div id="modal-inspect" class="modal hidden">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h3 id="inspect-title">รายละเอียด</h3>
+        <button id="modal-inspect-close" class="icon-btn">✕</button>
+      </div>
+      <div id="inspect-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

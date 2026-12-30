@@ -1,0 +1,12 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+logs/
+.env*
+.firebaserc
+.DS_Store
+films/*/frames/
+films/*/out/
+films/*/stills/
+films/*/sound/*.wav

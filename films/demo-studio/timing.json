@@ -1,0 +1,15 @@
+{
+ "open": {
+  "frames": 90,
+  "drop": 0.0,
+  "strike": 0.2
+ },
+ "turn": {
+  "frames": 90,
+  "light": 0.8
+ },
+ "end": {
+  "frames": 105,
+  "words": 0.4
+ }
+}

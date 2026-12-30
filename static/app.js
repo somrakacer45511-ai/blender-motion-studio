@@ -1,0 +1,514 @@
+const state = {
+  films: [],
+  currentFilm: null,
+  filmData: null,
+  selectedScenePath: null,
+  activeJobId: null,
+  jobPollTimer: null,
+  showcaseLoaded: false,
+};
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+function toast(msg) {
+  const el = $("#toast");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.add("hidden"), 2600);
+}
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, {
+    headers: { "Content-Type": "application/json" },
+    ...opts,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+  return data;
+}
+
+function showView(viewId) {
+  $$(".view").forEach((v) => v.classList.add("hidden"));
+  $(`#${viewId}`).classList.remove("hidden");
+  $$(".nav-btn").forEach((b) => b.classList.toggle("active", `view-${b.dataset.view}` === viewId));
+  if (viewId !== "view-film") {
+    $$(".film-item").forEach((i) => i.classList.remove("active"));
+  }
+}
+
+async function loadDoctor() {
+  const pill = $("#health-pill");
+  try {
+    const data = await api("/api/doctor");
+    pill.textContent = data.ready
+      ? "✓ Blender 5.0 · FFmpeg · Chrome พร้อม"
+      : "⚠ มีบางส่วนยังไม่พร้อม (ดูที่ Doctor)";
+    pill.className = `health-pill ${data.ready ? "ok" : "warn"}`;
+
+    if (data.recommended_engine) {
+      $("#still-engine").value = data.recommended_engine;
+      $("#render-engine").value = data.recommended_engine;
+    }
+    const tbl = $("#doctor-table");
+    if (data.checks) {
+      tbl.innerHTML = data.checks
+        .map(
+          (c) => `
+        <div class="doc-row">
+          <span class="st-${c.state}">${c.state.toUpperCase()}</span>
+          <strong>${c.name}</strong>
+          <span>${c.text}${c.fix ? `<br><code class="mono">${c.fix}</code>` : ""}</span>
+        </div>`
+        )
+        .join("");
+    }
+  } catch (e) {
+    pill.textContent = "✗ ตรวจระบบไม่สำเร็จ";
+    pill.className = "health-pill warn";
+  }
+}
+
+async function loadFilms(selectName = null) {
+  const data = await api("/api/films");
+  state.films = data.films || [];
+  const list = $("#film-list");
+  if (!state.films.length) {
+    list.innerHTML = `<div style="font-size:12px;color:#8f9bb3;padding:6px 4px">ยังไม่มีโปรเจกต์ กดปุ่มสร้างด้านบนได้เลย</div>`;
+    if (!selectName) showView("view-welcome");
+    return;
+  }
+  list.innerHTML = state.films
+    .map((f) => {
+      const dur = f.cut ? `${(f.cut.frames / f.cut.fps).toFixed(1)}s` : "new";
+      return `
+      <button class="film-item ${state.currentFilm === f.name ? "active" : ""}" data-film="${f.name}">
+        <span>🎬 ${f.name}</span>
+        <small>${dur}</small>
+      </button>`;
+    })
+    .join("");
+
+  $$(".film-item").forEach((el) => {
+    el.addEventListener("click", () => openFilm(el.dataset.film));
+  });
+
+  if (selectName) {
+    await openFilm(selectName);
+  } else if (!state.currentFilm) {
+    await openFilm(state.films[0].name);
+  }
+}
+
+async function openFilm(name) {
+  const switched = state.currentFilm !== name;
+  state.currentFilm = name;
+  if (switched) {
+    state.selectedScenePath = null;
+    $("#still-status").textContent = "";
+    $("#clock-output").textContent = "";
+    $("#sound-output").textContent = "";
+  }
+  $$(".film-item").forEach((el) => el.classList.toggle("active", el.dataset.film === name));
+  showView("view-film");
+
+  const d = await api(`/api/films/${encodeURIComponent(name)}`);
+  state.filmData = d;
+  $("#film-title").textContent = d.name;
+  $("#film-path").textContent = d.path;
+
+  const cut = d.cut_json;
+  $("#badge-res").textContent = cut?.size || "1920x1080";
+  $("#badge-dur").textContent = cut ? `${(cut.frames / cut.fps).toFixed(1)}s (${cut.frames}f)` : "0s";
+  $("#badge-shots").textContent = cut ? `${cut.shots.length} shots` : "0 shots";
+
+  $("#ed-truth").value = d.truth_md;
+  $("#ed-brand").value = d.brand_md;
+  $("#ed-notes").value = d.notes_md;
+  $("#ed-cut").value = d.cut_py;
+  $("#ed-score").value = d.score_py;
+
+  renderTimeline(cut, d.timing_json);
+  populateScenes(d.scenes);
+  renderStills(d.stills);
+  renderSound(d.sound_url);
+  renderOutputs(d.outputs);
+  await refreshPrompt();
+}
+
+function renderTimeline(cut, timing) {
+  const bar = $("#timeline-bar");
+  const shotsEl = $("#timeline-shots");
+  if (!cut || !cut.shots?.length) {
+    bar.innerHTML = "";
+    shotsEl.textContent = "ยังไม่มี cut.json กด Run cut.py เพื่อคำนวณ";
+    return;
+  }
+  const palette = ["#f59e0b", "#38bdf8", "#a78bfa", "#34d399", "#fb7185", "#fbbf24"];
+  bar.innerHTML = cut.shots
+    .map((s, idx) => {
+      const pct = (s.frames / cut.frames) * 100;
+      const sec = (s.frames / cut.fps).toFixed(1);
+      return `<div class="tl-seg" style="width:${pct}%;background:${palette[idx % palette.length]}" title="${s.name} (${sec}s)">${s.name} · ${sec}s</div>`;
+    })
+    .join("");
+  shotsEl.innerHTML = cut.shots
+    .map((s) => `<span><strong>${s.name}</strong>: ${s.start}s → ${(s.start + s.frames / cut.fps).toFixed(1)}s (${s.frames}f)</span>`)
+    .join("");
+  if (timing) {
+    $("#timing-json-view").textContent = JSON.stringify(timing, null, 2);
+  }
+}
+
+function populateScenes(scenes) {
+  const sel = $("#scene-select");
+  sel.innerHTML = scenes.map((s) => `<option value="${s.path}">${s.path}</option>`).join("");
+  const pick =
+    (state.selectedScenePath && scenes.find((s) => s.path === state.selectedScenePath)) ||
+    scenes.find((s) => s.name === "open") ||
+    scenes[0];
+  if (pick) {
+    state.selectedScenePath = pick.path;
+    sel.value = pick.path;
+    $("#ed-scene").value = pick.content;
+  }
+}
+
+function renderStills(stills) {
+  const grid = $("#stills-grid");
+  if (!stills?.length) {
+    grid.innerHTML = `<div style="color:#8f9bb3;font-size:12px">ยังไม่มีภาพนิ่ง กดเรนเดอร์ภาพนิ่งด้านบนได้เลย</div>`;
+    return;
+  }
+  grid.innerHTML = stills
+    .map(
+      (s) => `
+    <div class="still-card" data-img="${s.url}" data-name="${s.name}">
+      <img src="${s.url}" alt="${s.name}" />
+      <span>${s.name}</span>
+    </div>`
+    )
+    .join("");
+  $$(".still-card").forEach((c) => {
+    c.addEventListener("click", () => {
+      $("#inspect-title").textContent = c.dataset.name;
+      $("#inspect-body").innerHTML = `<img src="${c.dataset.img}" style="width:100%;border-radius:8px" />`;
+      $("#modal-inspect").classList.remove("hidden");
+    });
+  });
+}
+
+function renderSound(url) {
+  const wrap = $("#audio-player-wrap");
+  if (!url) {
+    wrap.innerHTML = `<div style="color:#8f9bb3;font-size:12px">ยังไม่มี sound/film.wav</div>`;
+    return;
+  }
+  wrap.innerHTML = `<audio controls src="${url}"></audio>`;
+}
+
+function renderOutputs(outputs) {
+  const el = $("#outputs-list");
+  if (!outputs?.length) {
+    el.innerHTML = `<div style="color:#8f9bb3;font-size:12px">ยังไม่มีไฟล์วิดีโอหรือ Contact Sheet ใน out/</div>`;
+    return;
+  }
+  el.innerHTML = outputs
+    .map((o) => {
+      const playUrl = o.mp4_url || o.video_url;
+      return `
+    <div class="output-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <strong>out/${o.size}</strong>
+        <div class="btn-row" style="align-items:center">
+          <span>${o.size_mb ? `${o.size_mb} MB` : "sheets only"}</span>
+          ${o.video_url ? `<a class="btn btn-sm btn-ghost" href="${o.video_url}" download="${state.currentFilm}-${o.size}.mov">⬇ .mov</a>` : ""}
+          ${o.mp4_url ? `<a class="btn btn-sm btn-primary" href="${o.mp4_url}" download="${state.currentFilm}-${o.size}.mp4">⬇ .mp4</a>` : ""}
+        </div>
+      </div>
+      ${playUrl ? `<video controls preload="metadata" src="${playUrl}"></video>` : ""}
+      ${
+        o.sheets?.length
+          ? `<div class="stills-grid mt-8">${o.sheets
+              .map(
+                (sh) => `<div class="still-card" data-img="${sh.url}" data-name="${o.size}/${sh.name}">
+                <img src="${sh.url}" /><span>${sh.name}</span></div>`
+              )
+              .join("")}</div>`
+          : ""
+      }
+    </div>`;
+    })
+    .join("");
+  $$(".output-card .still-card").forEach((c) => {
+    c.addEventListener("click", () => {
+      $("#inspect-title").textContent = c.dataset.name;
+      $("#inspect-body").innerHTML = `<img src="${c.dataset.img}" style="width:100%;border-radius:8px" />`;
+      $("#modal-inspect").classList.remove("hidden");
+    });
+  });
+}
+
+async function saveFile(relPath, content) {
+  await api(`/api/films/${encodeURIComponent(state.currentFilm)}/file`, {
+    method: "POST",
+    body: JSON.stringify({ path: relPath, content }),
+  });
+  toast(`บันทึก ${relPath} แล้ว`);
+}
+
+async function refreshPrompt(copy = false) {
+  if (!state.currentFilm) return;
+  const data = await api(`/api/films/${encodeURIComponent(state.currentFilm)}/prompt`);
+  $("#ai-prompt-box").textContent = data.prompt;
+  if (copy && navigator.clipboard) {
+    await navigator.clipboard.writeText(data.prompt);
+    toast("คัดลอก Prompt สำหรับ Antigravity แล้ว");
+  }
+}
+
+async function loadShowcase() {
+  if (state.showcaseLoaded) return;
+  const data = await api("/api/showcase");
+  state.showcaseLoaded = true;
+  const grid = $("#showcase-grid");
+  const cards = data.items.map(
+    (it) => `
+    <div class="sc-card">
+      <div class="sc-media">
+        ${
+          it.video_url
+            ? `<video controls preload="none" poster="${it.thumb_url || ""}" src="${it.video_url}"></video>`
+            : `<img src="${it.thumb_url || ""}" style="width:100%;height:100%;object-fit:cover" />`
+        }
+      </div>
+      <div class="sc-body">
+        <div class="sc-title">${it.title} <span class="pill">${it.id}</span></div>
+        <div class="sc-idea">"${it.idea}"</div>
+        <div class="sc-tech">${it.technique}</div>
+        <button class="btn btn-sm btn-ghost sc-code-btn" data-id="${it.id}">ดูโค้ด scene.py</button>
+      </div>
+    </div>`
+  );
+  grid.innerHTML = cards.join("");
+  $$(".sc-code-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const item = data.items.find((x) => x.id === btn.dataset.id);
+      $("#inspect-title").textContent = `showcase/${item.id}/scene.py`;
+      $("#inspect-body").innerHTML = `<pre class="log-pre" style="max-height:70vh">${escapeHtml(item.scene_code)}</pre>`;
+      $("#modal-inspect").classList.remove("hidden");
+    });
+  });
+}
+
+function escapeHtml(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+async function loadMemory() {
+  const data = await api("/api/memory");
+  $("#memory-output").textContent = data.spent_text || "ไม่มีประวัติ";
+}
+
+function pollJob(jobId) {
+  clearInterval(state.jobPollTimer);
+  state.activeJobId = jobId;
+  $("#btn-stop-job").classList.remove("hidden");
+  const tick = async () => {
+    try {
+      const j = await api(`/api/jobs/${jobId}`);
+      $("#job-status-badge").textContent = `${j.status} (${j.elapsed_s}s)`;
+      $("#job-log-pre").textContent = j.log || "(รอ log...)";
+      $("#active-jobs-mini").textContent = `${j.label}: ${j.status} (${j.elapsed_s}s)`;
+      if (j.status !== "running") {
+        clearInterval(state.jobPollTimer);
+        $("#btn-stop-job").classList.add("hidden");
+        toast(`${j.label}: ${j.status}`);
+        if (state.currentFilm) openFilm(state.currentFilm);
+      }
+    } catch (e) {
+      clearInterval(state.jobPollTimer);
+      $("#btn-stop-job").classList.add("hidden");
+    }
+  };
+  tick();
+  state.jobPollTimer = setInterval(tick, 1500);
+}
+
+function wireEvents() {
+  $$(".nav-btn").forEach((b) => {
+    b.addEventListener("click", async () => {
+      const view = b.dataset.view;
+      showView(`view-${view}`);
+      if (view === "showcase") await loadShowcase();
+      if (view === "memory") await loadMemory();
+      if (view === "doctor") await loadDoctor();
+    });
+  });
+
+  $$(".tab").forEach((t) => {
+    t.addEventListener("click", () => {
+      $$(".tab").forEach((x) => x.classList.remove("active"));
+      $$(".tab-panel").forEach((x) => x.classList.remove("active"));
+      t.classList.add("active");
+      $(`#tab-${t.dataset.tab}`).classList.add("active");
+    });
+  });
+
+  const openNewModal = () => {
+    $("#new-error").textContent = "";
+    $("#modal-new").classList.remove("hidden");
+  };
+  $("#btn-new-film").addEventListener("click", openNewModal);
+  $("#hero-create").addEventListener("click", openNewModal);
+  $("#hero-showcase").addEventListener("click", async () => {
+    showView("view-showcase");
+    await loadShowcase();
+  });
+  $("#modal-new-close").addEventListener("click", () => $("#modal-new").classList.add("hidden"));
+  $("#modal-new-cancel").addEventListener("click", () => $("#modal-new").classList.add("hidden"));
+  $("#modal-inspect-close").addEventListener("click", () => $("#modal-inspect").classList.add("hidden"));
+
+  $("#modal-new-submit").addEventListener("click", async () => {
+    const name = $("#new-name").value.trim();
+    const idea = $("#new-idea").value.trim();
+    const size = $("#new-size").value;
+    const duration_note = $("#new-dur").value;
+    try {
+      await api("/api/films", {
+        method: "POST",
+        body: JSON.stringify({ name, idea, size, duration_note }),
+      });
+      $("#modal-new").classList.add("hidden");
+      toast(`สร้างโปรเจกต์ ${name} เรียบร้อย`);
+      await loadFilms(name);
+    } catch (e) {
+      $("#new-error").textContent = e.message;
+    }
+  });
+
+  $$("[data-save]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const p = btn.dataset.save;
+      const map = {
+        "truth.md": "#ed-truth",
+        "brand.md": "#ed-brand",
+        "notes.md": "#ed-notes",
+        "cut.py": "#ed-cut",
+        "sound/score.py": "#ed-score",
+      };
+      await saveFile(p, $(map[p]).value);
+      if (p === "truth.md" || p === "notes.md") await refreshPrompt();
+    });
+  });
+
+  $("#btn-copy-prompt").addEventListener("click", () => refreshPrompt(true));
+  $("#btn-refresh-prompt").addEventListener("click", () => refreshPrompt(true));
+
+  $("#btn-run-clock").addEventListener("click", async () => {
+    await saveFile("cut.py", $("#ed-cut").value);
+    const res = await api(`/api/films/${encodeURIComponent(state.currentFilm)}/clock`, { method: "POST" });
+    $("#clock-output").textContent = res.output;
+    renderTimeline(res.cut_json, res.timing_json);
+    toast(res.ok ? "คำนวณจังหวะเรียบร้อย" : "พบข้อผิดพลาดใน cut.py");
+  });
+
+  $("#scene-select").addEventListener("change", (e) => {
+    state.selectedScenePath = e.target.value;
+    const found = state.filmData?.scenes?.find((s) => s.path === e.target.value);
+    if (found) $("#ed-scene").value = found.content;
+  });
+
+  $("#btn-new-scene").addEventListener("click", async () => {
+    const shot = window.prompt("ตั้งชื่อไฟล์ฉากใหม่ (ภาษาอังกฤษ/ตัวเลข เช่น reveal):");
+    if (!shot) return;
+    try {
+      const res = await api(`/api/films/${encodeURIComponent(state.currentFilm)}/scenes`, {
+        method: "POST",
+        body: JSON.stringify({ shot }),
+      });
+      state.selectedScenePath = res.path;
+      await openFilm(state.currentFilm);
+      toast(`สร้าง ${res.path} แล้ว`);
+    } catch (e) {
+      toast(`ผิดพลาด: ${e.message}`);
+    }
+  });
+
+  $("#btn-save-scene").addEventListener("click", async () => {
+    const p = $("#scene-select").value;
+    await saveFile(p, $("#ed-scene").value);
+    const found = state.filmData?.scenes?.find((s) => s.path === p);
+    if (found) found.content = $("#ed-scene").value;
+  });
+
+  $("#btn-render-still").addEventListener("click", async () => {
+    const scenePath = $("#scene-select").value;
+    if (!scenePath) return;
+    await saveFile(scenePath, $("#ed-scene").value);
+    const shot = scenePath.replace("scenes/", "").replace(".py", "");
+    $("#still-status").textContent = `กำลังเรนเดอร์ ${shot} ...`;
+    try {
+      const res = await api(`/api/films/${encodeURIComponent(state.currentFilm)}/still`, {
+        method: "POST",
+        body: JSON.stringify({
+          shot,
+          frames: $("#still-frames").value,
+          res: $("#still-res").value,
+          engine: $("#still-engine").value,
+          spp: Number($("#still-spp").value) || 8,
+        }),
+      });
+      $("#still-status").textContent = res.ok
+        ? `✓ เรนเดอร์เสร็จใน ${res.duration_s} วินาที`
+        : `✗ ผิดพลาด: ${res.output}`;
+      await openFilm(state.currentFilm);
+    } catch (e) {
+      $("#still-status").textContent = `✗ ${e.message}`;
+    }
+  });
+
+  $("#btn-run-sound").addEventListener("click", async () => {
+    await saveFile("sound/score.py", $("#ed-score").value);
+    const res = await api(`/api/films/${encodeURIComponent(state.currentFilm)}/sound`, { method: "POST" });
+    $("#sound-output").textContent = res.output;
+    renderSound(res.sound_url);
+    toast(res.ok ? "สร้าง sound/film.wav แล้ว" : "score.py ผิดพลาด");
+  });
+
+  $$("[data-render]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        const target = btn.dataset.useTarget ? $("#render-target").value : (btn.dataset.target || "small");
+        const res = await api(`/api/films/${encodeURIComponent(state.currentFilm)}/render`, {
+          method: "POST",
+          body: JSON.stringify({
+            action: btn.dataset.render,
+            target,
+            engine: $("#render-engine").value,
+            spp: $("#render-spp").value || "8",
+          }),
+        });
+        toast(`เริ่มงาน: ${res.label}`);
+        pollJob(res.job_id);
+      } catch (e) {
+        toast(`ผิดพลาด: ${e.message}`);
+      }
+    });
+  });
+
+  $("#btn-stop-job").addEventListener("click", async () => {
+    if (!state.activeJobId) return;
+    await api(`/api/jobs/${state.activeJobId}/stop`, { method: "POST" });
+    toast("ส่งสัญญาณหยุดงานแล้ว");
+  });
+
+  $("#btn-rerun-doctor").addEventListener("click", loadDoctor);
+}
+
+(async function init() {
+  wireEvents();
+  await loadDoctor();
+  await loadFilms();
+})();
