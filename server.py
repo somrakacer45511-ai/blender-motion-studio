@@ -99,6 +99,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+if SHOWCASE_DIR.exists():
+    app.mount("/showcase-media", StaticFiles(directory=str(SHOWCASE_DIR)), name="showcase-media")
 
 JOBS: Dict[str, Dict] = {}
 JOB_PROCS: Dict[str, asyncio.subprocess.Process] = {}
@@ -603,14 +605,6 @@ def api_showcase():
             "scene_code": banner_scene.read_text(encoding="utf-8", errors="replace") if banner_scene.exists() else "",
         },
     }
-
-
-@app.get("/showcase-media/{rel_path:path}")
-def serve_showcase_media(rel_path: str):
-    target = safe_subpath(SHOWCASE_DIR, rel_path)
-    if not target.is_file():
-        raise HTTPException(status_code=404, detail="Media not found")
-    return FileResponse(target)
 
 
 @app.get("/api/films")
